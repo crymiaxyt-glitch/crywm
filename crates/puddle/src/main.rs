@@ -6,10 +6,13 @@
 //! F2 rename · Delete trash · Shift+Delete delete for good · Ctrl+Z undo trash
 //! Ctrl+C / Ctrl+X / Ctrl+V copy, cut, paste · Ctrl+A select all
 //! Ctrl+H hidden files · Ctrl+L type a path · Ctrl+F search · Ctrl+1 / Ctrl+2 grid / list
+//! Ctrl+T new tab · Ctrl+W close tab · Ctrl+Tab next tab · F3 preview panel
+//! in a git folder: coloured changes, right-click for stage / commit / pull / push
 //! Ctrl+Shift+N new folder · F5 refresh · drag files onto a folder to move them (hold Ctrl to copy)
 #![allow(deprecated)]
 
 mod fsops;
+mod git;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -63,6 +66,19 @@ enum Dialog {
     ConfirmDelete(Vec<PathBuf>),
     Props(Entry, Arc<Mutex<Option<(u64, u64)>>>),
     OpenWith(Vec<PathBuf>),
+    /// commit message, stage everything first
+    Commit(String, bool),
+    /// repository url
+    Clone(String),
+    ConfirmDiscard(Vec<PathBuf>),
+}
+
+/// a background tab: where it is and its history
+#[derive(Clone)]
+struct Tab {
+    loc: Loc,
+    back: Vec<Loc>,
+    fwd: Vec<Loc>,
 }
 
 struct Place {
@@ -137,6 +153,19 @@ struct Files {
     cols: usize,
     ctx: egui::Context,
     opened: Instant,
+    /// git info for the folder shown (None = not a repo)
+    git: Option<git::Info>,
+    git_tx: Sender<(u64, Option<git::Info>)>,
+    git_rx: Receiver<(u64, Option<git::Info>)>,
+    git_at: Instant,
+    /// a git pull/push/clone/commit running in the background
+    git_busy: Option<&'static str>,
+    act_tx: Sender<Result<String, String>>,
+    act_rx: Receiver<Result<String, String>>,
+    tabs: Vec<Tab>,
+    tab: usize,
+    preview: bool,
+    preview_text: Option<(PathBuf, Option<String>)>,
 }
 
 fn home() -> PathBuf {
@@ -419,6 +448,8 @@ impl Files {
         let (list_tx, list_rx) = channel();
         let (done_tx, done_rx) = channel();
         let (thumb_tx, thumb_rx) = channel();
+        let (git_tx, git_rx) = channel();
+        let (act_tx, act_rx) = channel();
         let loc = match start.to_str() {
             Some("trash:") | Some("trash:///") => Loc::Trash,
             _ => Loc::Dir(start),
@@ -468,6 +499,17 @@ impl Files {
             cols: 1,
             ctx: cc.egui_ctx.clone(),
             opened: Instant::now(),
+            git: None,
+            git_tx,
+            git_rx,
+            git_at: Instant::now(),
+            git_busy: None,
+            act_tx,
+            act_rx,
+            tabs: vec![],
+            tab: 0,
+            preview: std::env::var_os("PUDDLE_PREVIEW").is_some(),
+            preview_text: None,
         };
         f.reload();
         f
@@ -481,6 +523,7 @@ impl Files {
         self.search_cancel.store(true, Ordering::Relaxed);
         self.search_cancel = Arc::new(AtomicBool::new(false));
         let cancel = self.search_cancel.clone();
+        self.refresh_git();
         if let Some(d) = loc.dir() {
             self.dir_mtime = std::fs::metadata(d).and_then(|m| m.modified()).ok();
             let d = d.to_path_buf();
@@ -500,6 +543,231 @@ impl Files {
             let _ = tx.send((gen, r));
             ctx.request_repaint();
         });
+    }
+
+    fn refresh_git(&mut self) {
+        self.git_at = Instant::now();
+        let Some(d) = self.loc.dir().map(Path::to_path_buf) else {
+            self.git = None;
+            return;
+        };
+        let (tx, gen, ctx) = (self.git_tx.clone(), self.gen, self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send((gen, git::status(&d)));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Run a git action in the background; the result comes back as a toast.
+    fn git_action(&mut self, verb: &'static str, dir: PathBuf, f: impl FnOnce(&Path) -> Result<String, String> + Send + 'static) {
+        if self.git_busy.is_some() {
+            self.toast("git is still busy", true);
+            return;
+        }
+        self.git_busy = Some(verb);
+        let (tx, ctx) = (self.act_tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(f(&dir).map(|m| if m.is_empty() { format!("{verb}: done") } else { format!("{verb}: {}", m.lines().last().unwrap_or("")) }).map_err(|e| format!("{verb} failed: {e}")));
+            ctx.request_repaint();
+        });
+    }
+
+    fn git_mark(&self, e: &Entry) -> Option<git::Mark> {
+        let g = self.git.as_ref()?;
+        if !matches!(self.loc, Loc::Dir(_)) {
+            return None;
+        }
+        g.marks.get(&e.name).copied()
+    }
+
+    /// paths of the selection relative to the repo root
+    fn git_rel(&self) -> Option<(PathBuf, Vec<PathBuf>)> {
+        let root = self.git.as_ref()?.root.clone();
+        let rc = root.canonicalize().unwrap_or(root.clone());
+        let files: Vec<PathBuf> = self.selected().iter().filter_map(|p| p.canonicalize().unwrap_or(p.clone()).strip_prefix(&rc).ok().map(Path::to_path_buf)).collect();
+        (!files.is_empty()).then_some((root, files))
+    }
+
+    fn in_terminal(&self, dir: &Path, cmd: &str) {
+        let line = format!("{} -e sh -c {}", terminal_cmd(), sh_quote(&format!("{cmd}; printf '\\n(press enter)'; read _")));
+        let _ = std::process::Command::new("sh").arg("-c").arg(line).current_dir(dir).spawn();
+    }
+
+    // ── tabs ──
+    fn new_tab(&mut self) {
+        let cur = Tab { loc: self.loc.clone(), back: self.back.clone(), fwd: self.fwd.clone() };
+        if self.tabs.is_empty() {
+            self.tabs.push(cur.clone());
+        } else {
+            self.tabs[self.tab] = cur.clone();
+        }
+        self.tabs.insert(self.tab + 1, Tab { loc: self.loc.clone(), back: vec![], fwd: vec![] });
+        self.tab += 1;
+        self.back.clear();
+        self.fwd.clear();
+    }
+
+    fn switch_tab(&mut self, to: usize) {
+        if self.tabs.len() < 2 || to == self.tab || to >= self.tabs.len() {
+            return;
+        }
+        self.tabs[self.tab] = Tab { loc: self.loc.clone(), back: self.back.clone(), fwd: self.fwd.clone() };
+        self.tab = to;
+        let t = self.tabs[to].clone();
+        self.loc = t.loc;
+        self.back = t.back;
+        self.fwd = t.fwd;
+        self.after_move(None);
+    }
+
+    fn close_tab(&mut self, i: usize) {
+        if self.tabs.len() < 2 {
+            return;
+        }
+        if i == self.tab {
+            let next = if i + 1 < self.tabs.len() { i + 1 } else { i - 1 };
+            self.switch_tab(next);
+        }
+        self.tabs.remove(i);
+        if self.tab > i {
+            self.tab -= 1;
+        }
+        if self.tabs.len() == 1 {
+            self.tabs.clear();
+            self.tab = 0;
+        }
+    }
+
+    fn tab_title(loc: &Loc) -> String {
+        match loc {
+            Loc::Dir(d) if *d == home() => "Home".into(),
+            Loc::Dir(d) => d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into()),
+            Loc::Trash => "Trash".into(),
+            Loc::Search(_, q) => format!("“{q}”"),
+        }
+    }
+
+    fn tab_strip(&mut self, ui: &mut egui::Ui) {
+        let t = theme();
+        let mut switch = None;
+        let mut close = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let w = ((ui.available_width() - 30.0) / self.tabs.len() as f32 - 4.0).clamp(80.0, 200.0);
+            for i in 0..self.tabs.len() {
+                let loc = if i == self.tab { self.loc.clone() } else { self.tabs[i].loc.clone() };
+                let title = Self::tab_title(&loc);
+                let on = i == self.tab;
+                let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(r, 8.0, if on { Color32::from_rgb(30, 30, 37) } else if resp.hovered() { Color32::from_white_alpha(8) } else { Color32::TRANSPARENT });
+                if on {
+                    p.rect_filled(Rect::from_min_size(pos2(r.min.x + 10.0, r.max.y - 2.0), vec2(r.width() - 20.0, 2.0)), 1.0, t.accent);
+                }
+                let g = p.layout_no_wrap(title.clone(), FontId::proportional(12.5), if on { t.fg } else { t.dim });
+                let clip = Rect::from_min_max(r.min + vec2(10.0, 0.0), r.max - vec2(24.0, 0.0));
+                p.with_clip_rect(clip).galley(pos2(clip.min.x, r.center().y - g.size().y / 2.0), g, t.fg);
+                let xr = Rect::from_center_size(pos2(r.max.x - 13.0, r.center().y), vec2(16.0, 16.0));
+                let xh = resp.hovered() && ui.ctx().pointer_hover_pos().is_some_and(|p| xr.contains(p));
+                if resp.hovered() || on {
+                    p.text(xr.center(), Align2::CENTER_CENTER, "×", FontId::proportional(14.0), if xh { t.fg } else { t.dim });
+                }
+                if resp.clicked() {
+                    if xh { close = Some(i) } else { switch = Some(i) }
+                }
+                if resp.middle_clicked() {
+                    close = Some(i);
+                }
+                resp.on_hover_text(match &loc {
+                    Loc::Dir(d) => d.display().to_string(),
+                    _ => title,
+                });
+            }
+            if ui.add(egui::Button::new("+").frame(false)).on_hover_text("New tab (Ctrl+T)").clicked() {
+                self.new_tab();
+            }
+        });
+        if let Some(i) = close {
+            self.close_tab(i);
+        } else if let Some(i) = switch {
+            self.switch_tab(i);
+        }
+    }
+
+    // ── preview panel ──
+    fn preview_panel(&mut self, ui: &mut egui::Ui) {
+        let t = theme();
+        let sel: Vec<Entry> = self.shown.iter().map(|&i| &self.entries[i]).filter(|e| self.sel.contains(&e.path)).cloned().collect();
+        let Some(e) = (if sel.len() == 1 { sel.into_iter().next() } else { None }) else {
+            ui.add_space(30.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(if self.sel.len() > 1 { format!("{} selected", self.sel.len()) } else { "select a file to preview it".into() }).color(t.dim));
+            });
+            return;
+        };
+        let w = ui.available_width();
+        // picture
+        let (r, _) = ui.allocate_exact_size(vec2(w, 200.0), Sense::hover());
+        ui.painter().rect_filled(r, 12.0, Color32::from_rgb(20, 20, 25));
+        let mut drawn = false;
+        if e.kind == Kind::Image {
+            if let Some(tex) = self.want_thumb(&e) {
+                let s = tex.size_vec2();
+                let k = ((r.width() - 20.0) / s.x).min((r.height() - 20.0) / s.y);
+                ui.painter().image(tex.id(), Rect::from_center_size(r.center(), s * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                drawn = true;
+            }
+        }
+        if !drawn {
+            let ir = Rect::from_center_size(r.center(), vec2(96.0, 96.0));
+            if e.is_dir { draw_folder(ui.painter(), ir, t.accent, None, false) } else { draw_file(ui.painter(), ir, &e) }
+        }
+        ui.add_space(10.0);
+        ui.label(RichText::new(&e.name).size(15.0).strong().color(t.fg));
+        let mut rows: Vec<(&str, String)> = vec![("kind", if e.is_dir { "Folder".into() } else { e.kind.label().to_string() })];
+        if !e.is_dir {
+            rows.push(("size", fsops::human(e.size)));
+        } else if let Ok(rd) = std::fs::read_dir(&e.path) {
+            rows.push(("inside", format!("{} items", rd.count())));
+        }
+        rows.push(("modified", fmt_time(e.modified)));
+        if let Ok(m) = std::fs::metadata(&e.path) {
+            use std::os::unix::fs::PermissionsExt;
+            rows.push(("permissions", format!("{:o}", m.permissions().mode() & 0o777)));
+        }
+        if let Some(m) = self.git_mark(&e) {
+            rows.push(("git", m.words().into()));
+        }
+        egui::Grid::new("pv").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+            for (k, v) in rows {
+                ui.label(RichText::new(k).size(12.0).color(t.dim));
+                ui.label(RichText::new(v).size(12.5).color(t.fg));
+                ui.end_row();
+            }
+        });
+        // the start of text files
+        if !e.is_dir && matches!(e.kind, Kind::Text | Kind::Code | Kind::Other) && e.size < 50_000_000 {
+            if self.preview_text.as_ref().map(|(p, _)| p) != Some(&e.path) {
+                let text = std::fs::File::open(&e.path).ok().and_then(|f| {
+                    use std::io::Read;
+                    let mut b = vec![];
+                    f.take(12_000).read_to_end(&mut b).ok()?;
+                    if b.contains(&0) {
+                        return None;
+                    }
+                    Some(String::from_utf8_lossy(&b).lines().take(200).collect::<Vec<_>>().join("\n"))
+                });
+                self.preview_text = Some((e.path.clone(), text));
+            }
+            if let Some((_, Some(text))) = &self.preview_text {
+                ui.add_space(10.0);
+                egui::Frame::NONE.fill(Color32::from_rgb(18, 18, 22)).corner_radius(10).inner_margin(Margin::same(10)).show(ui, |ui| {
+                    egui::ScrollArea::both().id_salt("pvtext").max_height(ui.available_height() - 10.0).show(ui, |ui| {
+                        ui.label(RichText::new(text).monospace().size(11.5).color(Color32::from_gray(200)));
+                    });
+                });
+            }
+        }
     }
 
     fn go(&mut self, loc: Loc) {
@@ -726,6 +994,22 @@ impl Files {
             }
             self.reload_keep();
         }
+        while let Ok((gen, info)) = self.git_rx.try_recv() {
+            if gen == self.gen {
+                self.git = info;
+            }
+        }
+        while let Ok(r) = self.act_rx.try_recv() {
+            self.git_busy = None;
+            match r {
+                Ok(m) => self.toast(m, false),
+                Err(e) => self.toast(e, true),
+            }
+            self.reload_keep();
+        }
+        if self.git.is_some() && self.git_at.elapsed() > Duration::from_secs(3) {
+            self.refresh_git();
+        }
         while let Ok((p, img)) = self.thumb_rx.try_recv() {
             self.thumb_jobs -= 1;
             let tex = img.map(|i| self.ctx.load_texture(format!("t:{}", p.display()), i, TextureOptions::LINEAR));
@@ -873,6 +1157,17 @@ impl Files {
                 Key::Num1 if ctrl => self.view = View::Grid,
                 Key::Num2 if ctrl => self.view = View::List,
                 Key::F5 => self.reload_keep(),
+                Key::F3 => self.preview = !self.preview,
+                Key::T if ctrl => self.new_tab(),
+                Key::W if ctrl => {
+                    let i = self.tab;
+                    self.close_tab(i);
+                }
+                Key::Tab if ctrl && !self.tabs.is_empty() => {
+                    let n = self.tabs.len();
+                    let to = if m.shift { (self.tab + n - 1) % n } else { (self.tab + 1) % n };
+                    self.switch_tab(to);
+                }
                 Key::F2 => {
                     if let [p] = self.selected().as_slice() {
                         let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -1233,6 +1528,46 @@ impl Files {
                 ui.close();
             }
         }
+        if self.git.is_some() {
+            let mark = self.git_mark(e);
+            ui.menu_button("Git", |ui| {
+                ui.set_min_width(200.0);
+                if let Some(m) = mark {
+                    ui.label(RichText::new(m.words()).small().color(Color32::from_gray(140)));
+                }
+                if ui.button("Stage").clicked() {
+                    if let Some((root, f)) = self.git_rel() {
+                        self.git_action("stage", root, move |r| git::stage(r, &f));
+                    }
+                    ui.close();
+                }
+                if ui.button("Unstage").clicked() {
+                    if let Some((root, f)) = self.git_rel() {
+                        self.git_action("unstage", root, move |r| git::unstage(r, &f));
+                    }
+                    ui.close();
+                }
+                if ui.add_enabled(!matches!(mark, Some(git::Mark::Untracked) | Some(git::Mark::Ignored) | None), egui::Button::new("Discard changes…")).clicked() {
+                    self.dialog = Some(Dialog::ConfirmDiscard(self.selected()));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Show changes").clicked() {
+                    if let Some((root, f)) = self.git_rel() {
+                        let files = f.iter().map(|p| sh_quote(&p.to_string_lossy())).collect::<Vec<_>>().join(" ");
+                        self.in_terminal(&root, &format!("git -c color.ui=always diff HEAD -- {files} | less -R"));
+                    }
+                    ui.close();
+                }
+                if ui.button("History").clicked() {
+                    if let Some((root, f)) = self.git_rel() {
+                        let files = f.iter().map(|p| sh_quote(&p.to_string_lossy())).collect::<Vec<_>>().join(" ");
+                        self.in_terminal(&root, &format!("git -c color.ui=always log --follow --stat -- {files} | less -R"));
+                    }
+                    ui.close();
+                }
+            });
+        }
         ui.separator();
         if ui.add(egui::Button::new("Cut").shortcut_text("Ctrl+X")).clicked() {
             self.copy(true);
@@ -1437,9 +1772,22 @@ impl Files {
                                 ui.painter().circle_filled(b.center(), 7.0, Color32::from_rgb(40, 40, 48));
                                 ui.painter().text(b.center(), Align2::CENTER_CENTER, "↗", FontId::proportional(10.0), t.fg);
                             }
+                            let mark = self.git_mark(&e);
+                            if let Some(m) = mark.filter(|m| *m != git::Mark::Ignored) {
+                                let c = Color32::from_rgb(m.rgb()[0], m.rgb()[1], m.rgb()[2]);
+                                let b = pos2(icon.max.x - 6.0, icon.min.y + 10.0);
+                                ui.painter().circle_filled(b, 8.0, Color32::from_rgb(20, 20, 25));
+                                ui.painter().circle_filled(b, 6.5, c);
+                                ui.painter().text(b, Align2::CENTER_CENTER, m.letter(), FontId::proportional(9.0), Color32::BLACK);
+                            }
                             // name: two lines, ellipsized
                             let name_rect = Rect::from_min_max(pos2(r.min.x + 4.0, r.min.y + 76.0), pos2(r.max.x - 4.0, r.max.y - 2.0));
-                            let mut job = egui::text::LayoutJob::simple(e.name.clone(), FontId::proportional(12.5), if sel { t.fg } else { t.fg.gamma_multiply(0.9) }, name_rect.width());
+                            let name_c = match mark {
+                                Some(git::Mark::Ignored) => t.dim.gamma_multiply(0.8),
+                                _ if sel => t.fg,
+                                _ => t.fg.gamma_multiply(0.9),
+                            };
+                            let mut job = egui::text::LayoutJob::simple(e.name.clone(), FontId::proportional(12.5), name_c, name_rect.width());
                             job.halign = Align::Center;
                             job.wrap.max_rows = 2;
                             job.wrap.break_anywhere = true;
@@ -1516,8 +1864,17 @@ impl Files {
                         } else {
                             e.name.clone()
                         };
+                        let mark = self.git_mark(&e);
                         let p = ui.painter();
-                        p.text(pos2(x[0], r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(13.5), t.fg);
+                        let name_c = match mark {
+                            Some(git::Mark::Ignored) => t.dim.gamma_multiply(0.8),
+                            Some(m) => Color32::from_rgb(m.rgb()[0], m.rgb()[1], m.rgb()[2]).lerp_to_gamma(t.fg, 0.35),
+                            None => t.fg,
+                        };
+                        p.text(pos2(x[0], r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(13.5), name_c);
+                        if let Some(m) = mark.filter(|m| *m != git::Mark::Ignored) {
+                            p.text(pos2(x[1] - 22.0, r.center().y), Align2::CENTER_CENTER, m.letter(), FontId::proportional(12.0), Color32::from_rgb(m.rgb()[0], m.rgb()[1], m.rgb()[2]));
+                        }
                         let sub = match &e.origin {
                             Some(o) => short(o.parent().unwrap_or(o)),
                             None => fmt_time(e.modified),
@@ -1615,6 +1972,55 @@ impl Files {
             self.dirty = true;
             ui.close();
         }
+        if ui.add(egui::Button::selectable(self.preview, "Preview panel").shortcut_text("F3")).clicked() {
+            self.preview = !self.preview;
+            ui.close();
+        }
+        if ui.add(egui::Button::new("New tab").shortcut_text("Ctrl+T")).clicked() {
+            self.new_tab();
+            ui.close();
+        }
+        ui.separator();
+        match self.git.clone() {
+            Some(g) => {
+                ui.menu_button(format!("Git · {}", g.branch), |ui| {
+                    ui.set_min_width(210.0);
+                    let busy = self.git_busy.is_some();
+                    if ui.add_enabled(!busy && g.changed > 0, egui::Button::new(format!("Commit… ({} changed)", g.changed))).clicked() {
+                        self.dialog = Some(Dialog::Commit(String::new(), g.staged == 0));
+                        ui.close();
+                    }
+                    if ui.add_enabled(!busy, egui::Button::new(if g.behind > 0 { format!("Pull ({} new)", g.behind) } else { "Pull".into() })).clicked() {
+                        self.git_action("pull", g.root.clone(), |r| git::run(r, &["pull", "--ff-only"]));
+                        ui.close();
+                    }
+                    if ui.add_enabled(!busy, egui::Button::new(if g.ahead > 0 { format!("Push ({} to send)", g.ahead) } else { "Push".into() })).clicked() {
+                        self.git_action("push", g.root.clone(), |r| git::run(r, &["push"]));
+                        ui.close();
+                    }
+                    if ui.add_enabled(!busy, egui::Button::new("Stage everything")).clicked() {
+                        self.git_action("stage", g.root.clone(), |r| git::run(r, &["add", "-A"]));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("History").clicked() {
+                        self.in_terminal(&g.root, "git -c color.ui=always log --graph --oneline --decorate -n 300 | less -R");
+                        ui.close();
+                    }
+                    if ui.button("Status in a terminal").clicked() {
+                        self.in_terminal(&g.root, "git status; echo; git -c color.ui=always diff --stat");
+                        ui.close();
+                    }
+                });
+            }
+            None if in_dir => {
+                if ui.button("Clone a git repository here…").clicked() {
+                    self.dialog = Some(Dialog::Clone(String::new()));
+                    ui.close();
+                }
+            }
+            None => {}
+        }
     }
 
     fn statusbar(&mut self, ui: &mut egui::Ui) {
@@ -1633,6 +2039,23 @@ impl Files {
                 s += "  ·  loading…";
             }
             ui.label(RichText::new(s).size(12.5).color(t.dim));
+            if let Some(g) = &self.git {
+                let mut b = format!("  git {}", g.branch);
+                if g.ahead > 0 {
+                    b += &format!("  ↑{}", g.ahead);
+                }
+                if g.behind > 0 {
+                    b += &format!("  ↓{}", g.behind);
+                }
+                if g.changed > 0 {
+                    b += &format!("  ·  {} changed", g.changed);
+                }
+                ui.label(RichText::new(b).size(12.5).color(t.accent)).on_hover_text("git: right-click the background for commit, pull, push");
+            }
+            if let Some(v) = self.git_busy {
+                ui.spinner();
+                ui.label(RichText::new(format!("git {v}…")).size(12.5).color(t.dim));
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 for op in &self.ops {
                     let total = op.prog.total.load(Ordering::Relaxed);
@@ -1728,6 +2151,103 @@ impl Files {
                             Dialog::NewFolder(_) => Dialog::NewFolder(text),
                             _ => Dialog::NewFile(text),
                         });
+                    }
+                }
+                Dialog::Commit(ref msg, all) => {
+                    let mut msg = msg.clone();
+                    let mut all = all;
+                    let g = self.git.clone().unwrap_or_default();
+                    ui.label(RichText::new(format!("Commit to {}", g.branch)).size(18.0).strong().color(t.fg));
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(format!("{} changed · {} staged", g.changed, g.staged)).color(t.dim));
+                    ui.add_space(10.0);
+                    let id = egui::Id::new("dialog-text");
+                    let r = ui.add(egui::TextEdit::multiline(&mut msg).id(id).hint_text("what did you change?").desired_rows(3).desired_width(f32::INFINITY));
+                    if ui.ctx().data(|dd| dd.get_temp::<bool>(id.with("init")).is_none()) {
+                        r.request_focus();
+                        ui.ctx().data_mut(|dd| dd.insert_temp(id.with("init"), true));
+                    }
+                    ui.checkbox(&mut all, "stage every change first");
+                    ui.add_space(12.0);
+                    let mut go = false;
+                    let ctrl_enter = ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Enter));
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            go = ui.add_enabled(!msg.trim().is_empty(), egui::Button::new(RichText::new("Commit").color(Color32::WHITE)).fill(t.accent).min_size(vec2(90.0, 32.0)).corner_radius(16)).clicked();
+                            if ui.add(egui::Button::new("Cancel").min_size(vec2(80.0, 32.0)).corner_radius(16)).clicked() {
+                                keep = false;
+                            }
+                            ui.label(RichText::new("Ctrl+Enter").small().color(t.dim));
+                        });
+                    });
+                    if (go || ctrl_enter) && !msg.trim().is_empty() {
+                        keep = false;
+                        let m = msg.trim().to_string();
+                        self.git_action("commit", g.root.clone(), move |r| {
+                            if all {
+                                git::run(r, &["add", "-A"])?;
+                            }
+                            git::run(r, &["commit", "-m", &m])
+                        });
+                    } else if keep {
+                        next = Some(Dialog::Commit(msg, all));
+                    }
+                }
+                Dialog::Clone(ref url) => {
+                    let mut url = url.clone();
+                    ui.label(RichText::new("Clone a repository").size(18.0).strong().color(t.fg));
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("it lands in this folder").color(t.dim));
+                    ui.add_space(10.0);
+                    let id = egui::Id::new("dialog-text");
+                    let r = ui.add(egui::TextEdit::singleline(&mut url).id(id).hint_text("https://github.com/someone/thing").desired_width(f32::INFINITY));
+                    if ui.ctx().data(|dd| dd.get_temp::<bool>(id.with("init")).is_none()) {
+                        r.request_focus();
+                        ui.ctx().data_mut(|dd| dd.insert_temp(id.with("init"), true));
+                    }
+                    let ok = !url.trim().is_empty() && !url.trim().starts_with('-');
+                    ui.add_space(12.0);
+                    let mut go = false;
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            go = ui.add_enabled(ok, egui::Button::new(RichText::new("Clone").color(Color32::WHITE)).fill(t.accent).min_size(vec2(90.0, 32.0)).corner_radius(16)).clicked();
+                            if ui.add(egui::Button::new("Cancel").min_size(vec2(80.0, 32.0)).corner_radius(16)).clicked() {
+                                keep = false;
+                            }
+                        });
+                    });
+                    if (go || enter) && ok {
+                        keep = false;
+                        let u = url.trim().to_string();
+                        if let Some(d) = self.loc.dir().map(Path::to_path_buf) {
+                            self.git_action("clone", d, move |r| git::run(r, &["clone", "--", &u]));
+                        }
+                    } else if keep {
+                        next = Some(Dialog::Clone(url));
+                    }
+                }
+                Dialog::ConfirmDiscard(ref files) => {
+                    ui.label(RichText::new("Throw away changes?").size(18.0).strong().color(t.fg));
+                    ui.add_space(6.0);
+                    let what = if files.len() == 1 { format!("“{}”", files[0].file_name().unwrap_or_default().to_string_lossy()) } else { format!("{} items", files.len()) };
+                    ui.label(RichText::new(format!("{what} goes back to the last commit. Your edits are lost.")).color(t.dim));
+                    ui.add_space(14.0);
+                    let mut go = false;
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            go = ui.add(egui::Button::new(RichText::new("Discard").color(Color32::WHITE)).fill(Color32::from_rgb(220, 60, 75)).min_size(vec2(90.0, 32.0)).corner_radius(16)).clicked();
+                            if ui.add(egui::Button::new("Cancel").min_size(vec2(80.0, 32.0)).corner_radius(16)).clicked() {
+                                keep = false;
+                            }
+                        });
+                    });
+                    if go {
+                        keep = false;
+                        if let Some((root, f)) = self.git_rel() {
+                            self.git_action("discard", root, move |r| git::discard(r, &f));
+                        }
+                    } else if keep {
+                        next = Some(Dialog::ConfirmDiscard(files.clone()));
                     }
                 }
                 Dialog::ConfirmDelete(ref files) => {
@@ -1856,6 +2376,10 @@ impl Files {
     }
 }
 
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 fn terminal_cmd() -> String {
     cry_common::config::Config::load().map(|c| c.general.terminal).unwrap_or_else(|_| "foot".into())
 }
@@ -1899,6 +2423,12 @@ impl eframe::App for Files {
         let wide = ctx.content_rect().width() >= 760.0;
         if wide {
         egui::Panel::left("places").exact_size(210.0).resizable(false).frame(egui::Frame::NONE.fill(Color32::from_rgb(17, 17, 21)).inner_margin(Margin { left: 8, right: 8, top: 6, bottom: 8 })).show(ui, |ui| self.sidebar(ui));
+        }
+        if !self.tabs.is_empty() {
+            egui::Panel::top("tabs").frame(egui::Frame::NONE.fill(Color32::from_rgb(14, 14, 18)).inner_margin(Margin { left: 10, right: 10, top: 4, bottom: 4 })).show(ui, |ui| self.tab_strip(ui));
+        }
+        if self.preview && ctx.content_rect().width() >= 640.0 {
+            egui::Panel::right("preview").exact_size(280.0).resizable(false).frame(egui::Frame::NONE.fill(Color32::from_rgb(15, 15, 19)).inner_margin(Margin::same(14))).show(ui, |ui| self.preview_panel(ui));
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::from_rgb(12, 12, 15)).inner_margin(Margin { left: 10, right: 6, top: 8, bottom: 4 })).show(ui, |ui| self.files(ui));
 
@@ -1962,6 +2492,8 @@ fn main() -> eframe::Result {
         println!("{}", include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.trim_start_matches("//!").strip_prefix(' ').unwrap_or("")).collect::<Vec<_>>().join("\n"));
         return Ok(());
     }
+    // opening a file shows its folder with the file selected
+    let pick = args.first().map(PathBuf::from).filter(|p| p.is_file()).and_then(|p| std::path::absolute(p).ok());
     let start = args
         .first()
         .map(|a| {
@@ -1985,7 +2517,16 @@ fn main() -> eframe::Result {
         vp = vp.with_icon(i);
     }
     let opts = eframe::NativeOptions { viewport: vp, ..Default::default() };
-    eframe::run_native("puddle", opts, Box::new(move |cc| Ok(Box::new(Files::new(cc, start)))))
+    eframe::run_native("puddle", opts, Box::new(move |cc| {
+        let mut f = Files::new(cc, start);
+        if let Some(p) = pick {
+            f.sel.insert(p);
+        }
+        if std::env::var_os("PUDDLE_TEST_TAB").is_some() {
+            f.new_tab();
+        }
+        Ok(Box::new(f))
+    }))
 }
 
 #[cfg(test)]
