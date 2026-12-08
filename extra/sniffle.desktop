@@ -1,8 +1,9 @@
 [Desktop Entry]
-Name=Plugin Store
+Name=sniffle
+GenericName=Plugin Store
 Comment=Themes, wallpapers, presets, bar modules, scripts and launcher add-ons for crywm
-Exec=crywm-setup --page store
-Icon=crywm
+Exec=sniffle
+Icon=sniffle
 Type=Application
 Categories=Settings;DesktopSettings;
-Keywords=crywm;plugins;store;themes;wallpapers;addons;extensions;
+Keywords=crywm;plugins;plugin;store;themes;wallpapers;addons;extensions;

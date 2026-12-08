@@ -4404,6 +4404,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sniffle"
+version = "0.2.0"
+dependencies = [
+ "cry-common",
+ "cry-shell",
+ "eframe",
+ "image",
+]
+
+[[package]]
 name = "sob"
 version = "0.2.0"
 dependencies = [

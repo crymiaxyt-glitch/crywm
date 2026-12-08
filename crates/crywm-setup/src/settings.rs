@@ -368,7 +368,14 @@ impl Setup {
             "osd" => self.page_osd(ui, accent),
             "power" => self.page_power(ui, accent),
             "about" => self.page_about(ui, accent),
-            "store" => self.page_store(ui, accent),
+            "store" => {
+                ui.label(RichText::new("The plugin store is its own app now: sniffle.").color(Color32::from_gray(170)));
+                ui.add_space(8.0);
+                if ui.button(RichText::new("Open sniffle").strong()).clicked() {
+                    let _ = std::process::Command::new(crate::desk::cry_bin("sniffle")).spawn();
+                }
+                let _ = accent;
+            }
             "colors" => self.page_colors(ui, accent, accent2),
             "wallpaper" => self.page_wallpaper(ui, accent),
             "effects" => self.page_effects(ui),

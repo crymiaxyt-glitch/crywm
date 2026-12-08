@@ -1,0 +1,12 @@
+[package]
+name = "sniffle"
+description = "the crywm plugin store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true
+eframe.workspace = true
+image.workspace = true

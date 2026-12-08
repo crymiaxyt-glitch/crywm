@@ -8,7 +8,7 @@ PREFIX=${1:-$HOME/.local}
 if [ ! -x target/release/crywm ] || [ -n "$REBUILD" ]; then
     cargo build --release
 fi
-BINS="crywm crywm-setup cry-bar cry-dock cry-notify cry-osd cry-launcher cry-power cry-hint cry-cursor cry-lock cry-shot tearminal sob puddle bleary"
+BINS="crywm crywm-setup cry-bar cry-dock cry-notify cry-osd cry-launcher cry-power cry-hint cry-cursor cry-lock cry-shot tearminal sob puddle bleary sniffle"
 [ -x target/release/weep ] && BINS="$BINS weep"
 install -d "$PREFIX/bin"
 for b in $BINS; do
@@ -16,9 +16,9 @@ for b in $BINS; do
 done
 install -Dm644 assets/crywm.svg "$PREFIX/share/icons/hicolor/scalable/apps/crywm.svg"
 install -Dm644 assets/tearminal.svg "$PREFIX/share/icons/hicolor/scalable/apps/tearminal.svg"
-for a in puddle bleary; do install -Dm644 assets/$a.svg "$PREFIX/share/icons/hicolor/scalable/apps/$a.svg"; done
+for a in puddle bleary sniffle; do install -Dm644 assets/$a.svg "$PREFIX/share/icons/hicolor/scalable/apps/$a.svg"; done
 install -Dm644 extra/crywm-setup.desktop "$PREFIX/share/applications/crywm-setup.desktop"
-install -Dm644 extra/crywm-store.desktop "$PREFIX/share/applications/crywm-store.desktop"
+install -Dm644 extra/sniffle.desktop "$PREFIX/share/applications/sniffle.desktop"
 install -Dm644 extra/puddle.desktop "$PREFIX/share/applications/puddle.desktop"
 install -Dm644 extra/bleary.desktop "$PREFIX/share/applications/bleary.desktop"
 

@@ -7,7 +7,6 @@
 mod desk;
 mod display;
 mod extras;
-mod store;
 mod settings;
 
 use cry_common::{config, walls as wallpaper};
@@ -95,7 +94,6 @@ struct Setup {
     preset_msg: String,
     /// result of "Check for updates" (filled by a background thread)
     update_msg: std::sync::Arc<std::sync::Mutex<Option<String>>>,
-    store: store::Shared,
 }
 
 impl Setup {
@@ -127,7 +125,6 @@ impl Setup {
             installed: None,
             preset_msg: String::new(),
             update_msg: Default::default(),
-            store: Default::default(),
             icon,
             terminals,
             launchers,
