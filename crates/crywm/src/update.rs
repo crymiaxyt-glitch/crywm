@@ -40,7 +40,8 @@ pub fn start_checker() {
         return;
     }
     std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(60));
+        let first = std::env::var("CRYWM_UPDATE_DELAY").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+        std::thread::sleep(Duration::from_secs(first));
         let mut told = 0;
         loop {
             let cfg = Config::load().unwrap_or_default();
@@ -50,7 +51,7 @@ pub fn start_checker() {
                         told = n;
                         notify(&cfg, n);
                     }
-                    Ok(s) => tracing::debug!("updates: {s:?}"),
+                    Ok(s) => tracing::info!("updates: {s:?}"),
                     Err(e) => tracing::info!("updates: {e}"),
                 }
             }
@@ -126,13 +127,17 @@ fn update_inner() -> i32 {
             return 1;
         }
     }
-    if !run(&src, "cargo", &["build", "--release"]) {
+    // where is the running crywm? straight from the source folder means
+    // building that same profile and stopping there
+    let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).unwrap_or_default();
+    let from_src = exe.starts_with(src.join("target"));
+    let debug = from_src && exe.starts_with(src.join("target/debug"));
+    let args: &[&str] = if debug { &["build"] } else { &["build", "--release"] };
+    if !run(&src, "cargo", args) {
         println!("\nthe build failed, your installed crywm is untouched");
         return 1;
     }
-    // where is the running crywm installed?
-    let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).unwrap_or_default();
-    if exe.starts_with(src.join("target")) {
+    if from_src {
         println!("\nbuilt. you run crywm straight from the source folder, so log out and back in to use it");
         return 0;
     }

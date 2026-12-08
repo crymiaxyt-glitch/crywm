@@ -41,6 +41,9 @@ for pid in sorted(os.listdir(PLUGINS)):
     for k in ("name", "kind"):
         if not isinstance(m.get(k), str) or not m[k].strip():
             fail(f"{pid}: needs {k}")
+    for k in ("author", "description", "version"):
+        if k in m and not isinstance(m[k], (str, int)) or isinstance(m.get(k), bool):
+            fail(f"{pid}: {k} must be text")
     kind = m["kind"]
     if kind not in KINDS:
         fail(f"{pid}: kind must be one of {sorted(KINDS)}")

@@ -306,7 +306,7 @@ fn run(cfg: Config, nested: bool, headless: Option<Vec<(i32, i32)>>, open_setup:
 
     state.update_night();
     state.start_night_timer();
-    if !is_headless {
+    if !is_headless || std::env::var_os("CRYWM_UPDATE_DELAY").is_some() {
         update::start_checker();
     }
 

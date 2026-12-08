@@ -47,8 +47,8 @@ pub struct ThemeColors {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Index {
-    pub plugins: Vec<Entry>,
+struct Index {
+    plugins: Vec<serde_json::Value>,
 }
 
 /// plugin.toml
@@ -163,7 +163,13 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
 pub fn fetch(url: &str) -> Result<Vec<Entry>, String> {
     let bytes = get(&format!("{}/index.json", base(url)))?;
     let idx: Index = serde_json::from_slice(&bytes).map_err(|e| format!("the store's index is broken: {e}"))?;
-    Ok(idx.plugins.into_iter().filter(|e| check_entry(e).is_ok()).collect())
+    // one bad entry only hides that plugin, not the whole store
+    Ok(idx
+        .plugins
+        .into_iter()
+        .filter_map(|v| serde_json::from_value::<Entry>(v).ok())
+        .filter(|e| check_entry(e).is_ok())
+        .collect())
 }
 
 /// Download a plugin. A preset or theme is applied separately (see `apply`).
@@ -339,7 +345,8 @@ mod tests {
             files: vec!["dunes.png".into()],
             theme: None,
         };
-        std::fs::write(srv.join("index.json"), serde_json::to_string(&serde_json::json!({ "plugins": [e] })).unwrap()).unwrap();
+        let broken = serde_json::json!({ "id": "x", "name": 5, "kind": "theme" });
+        std::fs::write(srv.join("index.json"), serde_json::to_string(&serde_json::json!({ "plugins": [e, broken] })).unwrap()).unwrap();
         let d = Dirs { plugins: tmp.join("plugins"), walls: tmp.join("walls") };
         let url = format!("file://{}", srv.display());
         let list = fetch(&url).unwrap();

@@ -24,8 +24,12 @@ fn github_repo(url: &str) -> String {
 fn main() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = root.canonicalize().unwrap_or(root);
+    // only files that exist: a missing one makes cargo rerun this every build
     for f in [".git/HEAD", ".git/refs/heads", ".git/packed-refs"] {
-        println!("cargo:rerun-if-changed={}", root.join(f).display());
+        let p = root.join(f);
+        if p.exists() {
+            println!("cargo:rerun-if-changed={}", p.display());
+        }
     }
     println!("cargo:rustc-env=CRYWM_COMMIT={}", git(&["rev-parse", "HEAD"]));
     println!("cargo:rustc-env=CRYWM_REPO={}", github_repo(&git(&["remote", "get-url", "origin"])));
