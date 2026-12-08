@@ -131,6 +131,32 @@ fn sample(img: &image::RgbImage, screen: egui::Vec2, frac: Rect) -> [u8; 3] {
     [(r / n) as u8, (g / n) as u8, (b / n) as u8]
 }
 
+/// Average colour and how busy (luminance spread, 0..~0.5) a patch is.
+fn stats(img: &image::RgbImage, screen: egui::Vec2, frac: Rect) -> ([u8; 3], f32) {
+    let avg = sample(img, screen, frac);
+    let (iw, ih) = (img.width() as f32, img.height() as f32);
+    let s = (screen.x / iw).max(screen.y / ih);
+    let (cw, ch) = (screen.x / s, screen.y / s);
+    let (ox, oy) = ((iw - cw) / 2.0, (ih - ch) / 2.0);
+    let x0 = (ox + frac.min.x * cw).clamp(0.0, iw - 1.0) as u32;
+    let x1 = (ox + frac.max.x * cw).clamp(x0 as f32 + 1.0, iw) as u32;
+    let y0 = (oy + frac.min.y * ch).clamp(0.0, ih - 1.0) as u32;
+    let y1 = (oy + frac.max.y * ch).clamp(y0 as f32 + 1.0, ih) as u32;
+    let (mut sum, mut sq, mut n) = (0f32, 0f32, 0f32);
+    for y in (y0..y1).step_by(2) {
+        for x in (x0..x1).step_by(2) {
+            let p = img.get_pixel(x, y);
+            let l = (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0;
+            sum += l;
+            sq += l * l;
+            n += 1.0;
+        }
+    }
+    let n = n.max(1.0);
+    let mean = sum / n;
+    (avg, (sq / n - mean * mean).max(0.0).sqrt())
+}
+
 struct Placed {
     quote: usize,
     /// top-left as a fraction of the screen; None until measured
@@ -237,55 +263,160 @@ impl App for Quotes {
         if self.quotes.is_empty() || screen.x < 200.0 {
             return;
         }
+        let ctx = ui.ctx().clone();
+        let fam = quote_font(&ctx);
         if !self.placed.contains_key(&frame.output) {
             let q = self.pick();
             self.placed.insert(frame.output.clone(), Placed { quote: q, at: None, color: None });
         }
         let qi = self.placed[&frame.output].quote.min(self.quotes.len() - 1);
         let q = self.quotes[qi].clone();
-        let size = (screen.y / 30.0).clamp(18.0, 34.0);
-        let wrap = (screen.x * 0.42).max(260.0);
+        let size = (screen.y / 24.0).clamp(22.0, 46.0);
+        let max_w = (screen.x * 0.36).max(280.0);
         let p = ui.painter();
-        let body = p.layout(q.text.clone(), FontId::proportional(size), Color32::WHITE, wrap);
-        let by = (!q.author.is_empty()).then(|| p.layout_no_wrap(format!("— {}", q.author), FontId::proportional(size * 0.6), Color32::WHITE));
-        let w = body.size().x.max(by.as_ref().map(|g| g.size().x).unwrap_or(0.0));
-        let h = body.size().y + by.as_ref().map(|g| g.size().y + size * 0.4).unwrap_or(0.0);
-        // a random spot, clear of the bar (top) and the dock (bottom)
-        let at = match self.placed[&frame.output].at {
-            Some(a) => a,
-            None => {
-                let (fx, fy) = (self.rng.f(), self.rng.f());
-                let x0 = 0.05;
-                let x1 = (1.0 - 0.05 - w / screen.x).max(x0);
-                let y0 = 70.0 / screen.y;
-                let y1 = (1.0 - 130.0 / screen.y - h / screen.y).max(y0);
-                let a = pos2(x0 + fx * (x1 - x0), y0 + fy * (y1 - y0));
-                self.placed.get_mut(&frame.output).unwrap().at = Some(a);
-                a
+        // morse and other symbol-only quotes look right in monospace
+        let symbols = !q.text.chars().any(char::is_alphanumeric);
+        let body_font = if symbols { FontId::monospace(size * 0.8) } else { FontId::new(size, fam.clone()) };
+        let body = balanced(p, &q.text, body_font, max_w);
+        let by = (!q.author.is_empty()).then(|| {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
+                &q.author.to_uppercase(),
+                0.0,
+                egui::TextFormat { font_id: FontId::proportional((size * 0.38).max(11.0)), color: Color32::PLACEHOLDER, extra_letter_spacing: size * 0.08, ..Default::default() },
+            );
+            p.layout_job(job)
+        });
+        let gap = size * 0.7;
+        let w = body.size().x.max(by.as_ref().map(|g| g.size().x + gap * 1.6).unwrap_or(0.0));
+        let h = body.size().y + by.as_ref().map(|g| g.size().y + gap).unwrap_or(0.0);
+        // the calmest of a few random spots (so the text isn't on a busy patch),
+        // clear of the bar (top) and the dock (bottom)
+        if self.placed[&frame.output].at.is_none() {
+            let wall = self.wall.lock().unwrap();
+            let x0 = 0.06;
+            let x1 = (1.0 - 0.06 - w / screen.x).max(x0);
+            let y0 = 80.0 / screen.y;
+            let y1 = (1.0 - 140.0 / screen.y - h / screen.y).max(y0);
+            let mut spots: Vec<(f32, egui::Pos2, [u8; 3])> = (0..28)
+                .map(|_| {
+                    let a = pos2(x0 + self.rng.f() * (x1 - x0), y0 + self.rng.f() * (y1 - y0));
+                    let frac = Rect::from_min_size(a, vec2(w / screen.x, h / screen.y));
+                    match wall.img.as_ref() {
+                        Some(img) => {
+                            let (avg, busy) = stats(img, screen, frac);
+                            (busy, a, avg)
+                        }
+                        None => {
+                            let b = theme().bg2;
+                            (0.0, a, [b.r(), b.g(), b.b()])
+                        }
+                    }
+                })
+                .collect();
+            spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // one of the three calmest, so it still moves around
+            let (_, at, avg) = spots[(self.rng.next() % 3) as usize];
+            drop(wall);
+            let pl = self.placed.get_mut(&frame.output).unwrap();
+            pl.at = Some(at);
+            pl.color = Some(against(avg));
+            if std::env::var_os("CRY_QUOTES_DEBUG").is_some() {
+                eprintln!("cry-quotes: {} at {at:?} avg {avg:?} -> {:?} (wall {:?})", frame.output, pl.color, self.wall.lock().unwrap().path);
             }
-        };
-        let min = pos2(at.x * screen.x, at.y * screen.y);
-        let color = match self.placed[&frame.output].color {
-            Some(c) => c,
-            None => {
-                let frac = Rect::from_min_size(at, vec2(w / screen.x, h / screen.y));
-                let avg = self.wall.lock().unwrap().img.as_ref().map(|img| sample(img, screen, frac));
-                let avg = avg.unwrap_or_else(|| {
-                    let b = theme().bg2;
-                    [b.r(), b.g(), b.b()]
-                });
-                let c = against(avg);
-                self.placed.get_mut(&frame.output).unwrap().color = Some(c);
-                c
-            }
-        };
+        }
+        let pl = &self.placed[&frame.output];
+        let (at, color) = (pl.at.unwrap(), pl.color.unwrap());
+        let min = pos2(at.x * screen.x, at.y * screen.y).round();
+        // a soft shadow in the other direction keeps it readable on any patch
+        let light = color.r() as u32 + color.g() as u32 + color.b() as u32 > 380;
+        let shade = if light { Color32::from_black_alpha(9) } else { Color32::from_white_alpha(7) };
+        // a soft glow: faint copies on two rings, reads as a blur, not an outline
+        let glow: Vec<egui::Vec2> = (0..16).map(|i| {
+            let a = i as f32 / 8.0 * std::f32::consts::PI;
+            let r = if i % 2 == 0 { size * 0.06 } else { size * 0.12 };
+            vec2(a.cos() * r, a.sin() * r + size * 0.03)
+        }).collect();
         let p = ui.painter();
+        // a big faint opening mark
+        let mark = p.layout_no_wrap("\u{201C}".into(), FontId::new(size * 2.6, fam.clone()), color.gamma_multiply(0.28));
+        p.galley(min - vec2(size * 0.85, size * 0.9), mark, color);
+        for o in &glow {
+            p.galley(min + *o, body.clone(), shade);
+        }
         p.galley(min, body.clone(), color);
         if let Some(g) = by {
-            p.galley(pos2(min.x + w - g.size().x, min.y + body.size().y + size * 0.4), g, color.gamma_multiply(0.8));
+            let y = min.y + body.size().y + gap;
+            let x = min.x + w - g.size().x;
+            let line_y = y + g.size().y / 2.0;
+            p.line_segment([pos2(x - gap * 1.4, line_y), pos2(x - gap * 0.4, line_y)], egui::Stroke::new(1.5, color.gamma_multiply(0.7)));
+            for o in &glow {
+                p.galley(pos2(x, y) + *o * 0.5, g.clone(), shade);
+            }
+            p.galley(pos2(x, y), g, color.gamma_multiply(0.85));
         }
         let _ = Align2::LEFT_TOP;
     }
+}
+
+/// Lay out `text` at most `max_w` wide, but with lines as even as possible
+/// (no lonely last word): the narrowest width that keeps the same line count.
+fn balanced(p: &egui::Painter, text: &str, font: FontId, max_w: f32) -> Arc<egui::Galley> {
+    let lay = |w: f32| {
+        let mut job = egui::text::LayoutJob::simple(text.to_string(), font.clone(), Color32::PLACEHOLDER, w);
+        job.wrap.break_anywhere = false;
+        p.layout_job(job)
+    };
+    let full = lay(max_w);
+    let rows = full.rows.len();
+    if rows < 2 {
+        return full;
+    }
+    let (mut lo, mut hi) = (max_w / rows as f32 * 0.8, max_w);
+    for _ in 0..12 {
+        let mid = (lo + hi) / 2.0;
+        if lay(mid).rows.len() > rows { lo = mid } else { hi = mid }
+    }
+    lay(hi + 1.0)
+}
+
+/// A serif italic for the quote text if one is installed, else the normal font.
+fn quote_font(ctx: &egui::Context) -> egui::FontFamily {
+    let id = egui::Id::unique("quote-font");
+    if let Some(f) = ctx.data(|d| d.get_temp::<Option<egui::FontFamily>>(id)) {
+        return f.unwrap_or(egui::FontFamily::Proportional);
+    }
+    static FILE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    let bytes = FILE.get_or_init(|| {
+        for pat in ["Noto Serif Display:light:italic", "Noto Serif:italic", "serif:italic"] {
+            let out = std::process::Command::new("fc-match").args(["-f", "%{file}|%{style}", pat]).output().ok()?;
+            let s = String::from_utf8_lossy(&out.stdout).to_string();
+            let (file, style) = s.split_once('|').unwrap_or((&s, ""));
+            if style.to_lowercase().contains("italic") {
+                if let Ok(b) = std::fs::read(file) {
+                    return Some(b);
+                }
+            }
+        }
+        None
+    });
+    let fam = bytes.as_ref().map(|b| {
+        let mut defs = cry_shell::style::fonts();
+        defs.font_data.insert("quote".into(), Arc::new(egui::FontData::from_owned(b.clone())));
+        let mut list = vec!["quote".to_string()];
+        list.extend(defs.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default());
+        let f = egui::FontFamily::Name("quote".into());
+        defs.families.insert(f.clone(), list);
+        ctx.set_fonts(defs);
+        f
+    });
+    ctx.data_mut(|d| d.insert_temp(id, fam.clone()));
+    // the new font is usable from the next frame
+    ctx.request_repaint();
+    if fam.is_some() {
+        ctx.request_discard("quote font loaded");
+    }
+    egui::FontFamily::Proportional
 }
 
 fn main() {
@@ -342,6 +473,7 @@ mod tests {
         // left half red, right half blue; a wide screen crops nothing sideways
         let img = image::RgbImage::from_fn(200, 100, |x, _| if x < 100 { image::Rgb([255, 0, 0]) } else { image::Rgb([0, 0, 255]) });
         let left = sample(&img, vec2(1600.0, 800.0), Rect::from_min_max(pos2(0.05, 0.2), pos2(0.3, 0.4)));
+        assert!(stats(&img, vec2(1600.0, 800.0), Rect::from_min_max(pos2(0.05, 0.2), pos2(0.3, 0.4))).1 < 0.05, "a flat patch is calm");
         let right = sample(&img, vec2(1600.0, 800.0), Rect::from_min_max(pos2(0.7, 0.2), pos2(0.95, 0.4)));
         assert_eq!(left, [255, 0, 0]);
         assert_eq!(right, [0, 0, 255]);

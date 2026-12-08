@@ -166,6 +166,8 @@ struct Files {
     tab: usize,
     preview: bool,
     preview_text: Option<(PathBuf, Option<String>)>,
+    started: Instant,
+    test_step: i32,
 }
 
 fn home() -> PathBuf {
@@ -510,6 +512,8 @@ impl Files {
             tab: 0,
             preview: std::env::var_os("PUDDLE_PREVIEW").is_some(),
             preview_text: None,
+            started: Instant::now(),
+            test_step: -1,
         };
         f.reload();
         f
@@ -1698,6 +1702,9 @@ impl Files {
             bg.context_menu(|ui| self.bg_menu(ui));
             return;
         }
+        // the background goes in first: egui gives clicks to the widget added
+        // last, so the files (added after) sit on top of it
+        let bg = ui.interact(area, egui::Id::new("files-bg"), Sense::click());
         let ctrl_shift = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command, i.modifiers.shift));
         let mut clicked: Option<(usize, bool)> = None; // row, double
         let mut menu_row: Option<usize> = None;
@@ -1899,7 +1906,6 @@ impl Files {
             }
         }
         // background: click to clear, right-click for folder actions
-        let bg = ui.interact(area, egui::Id::new("files-bg"), Sense::click());
         if bg.clicked() && clicked.is_none() {
             self.sel.clear();
             self.cursor = None;
@@ -2412,6 +2418,27 @@ fn natural(s: &str) -> Vec<(u8, u64, String)> {
 }
 
 impl eframe::App for Files {
+    /// test hook: PUDDLE_TEST_CLICK="x,y" double-clicks there 2 s after start
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let Ok(spec) = std::env::var("PUDDLE_TEST_CLICK") else { return };
+        if self.started.elapsed().as_secs_f32() < 2.0 || self.test_step >= 6 {
+            return;
+        }
+        self.test_step += 1;
+        let step = self.test_step;
+        let mut it = spec.split(',').filter_map(|v| v.parse::<f32>().ok());
+        let pos = pos2(it.next().unwrap_or(0.0), it.next().unwrap_or(0.0));
+        raw.events.push(egui::Event::PointerMoved(pos));
+        if step >= 1 && step <= 4 {
+            raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: step % 2 == 1, modifiers: Default::default() });
+        }
+        let line = format!("step {step} at {pos:?}, loc {:?}, focused {} events {:?}\n", self.loc, raw.focused, raw.events.len());
+        let path = std::env::var("PUDDLE_TEST_LOG").unwrap_or("/dev/null".into());
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        let _ = std::fs::write(&path, old + &line);
+        self.ctx.request_repaint();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll();
@@ -2457,6 +2484,14 @@ impl eframe::App for Files {
             }
         }
 
+        if std::env::var_os("PUDDLE_TEST_CLICK").is_some() {
+            let (c, d, pos) = ctx.input(|i| (i.pointer.any_click(), i.pointer.button_double_clicked(egui::PointerButton::Primary), i.pointer.latest_pos()));
+            if c || d {
+                let path = std::env::var("PUDDLE_TEST_LOG").unwrap_or("/dev/null".into());
+                let old = std::fs::read_to_string(&path).unwrap_or_default();
+                let _ = std::fs::write(&path, old + &format!("click {c} double {d} at {pos:?} sel {}\n", self.sel.len()));
+            }
+        }
         self.dialogs(&ctx);
         self.keys(&ctx);
 

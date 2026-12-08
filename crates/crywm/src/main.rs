@@ -221,6 +221,13 @@ fn run(cfg: Config, nested: bool, headless: Option<Vec<(i32, i32)>>, open_setup:
     let display: Display<CryState> = Display::new()?;
     let autostart = cfg.general.autostart.clone();
     let mut state = CryState::new(display, event_loop.handle(), event_loop.get_signal(), cfg);
+    // a crywm started inside another one inherits its CRYWM_SOCK: point it at
+    // our own socket right away, so the wallpaper note and anything run during
+    // start-up talk to this crywm, not the outer one
+    {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        std::env::set_var(cry_common::ipc::ENV, dir.join(format!("crywm-{}.sock", state.socket.to_string_lossy())));
+    }
 
     if let Some(sizes) = headless {
         tracing::info!("starting headless backend {sizes:?}");
