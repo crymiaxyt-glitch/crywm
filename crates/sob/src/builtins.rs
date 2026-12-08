@@ -7,7 +7,9 @@ use crate::{
 use std::path::{Component, Path, PathBuf};
 
 pub const BUILTINS: &[(&str, &str)] = &[
-    ("cd", "cd [dir|-]          change directory (remembered for `z`)"),
+    ("cd", "cd [dir|-|-N]       change directory (- back, -2 two back; see `d`)"),
+    ("d", "d                   folders you've been in, newest first (cd -N goes there)"),
+    ("path", "path [add|rm|fix]   show PATH; `path add DIR` / `path rm DIR|N` (saved)"),
     ("z", "z words...          jump to the best matching visited directory (z -l lists)"),
     ("pwd", "pwd                 print the current directory"),
     ("echo", "echo [-n] [-e] args print arguments"),
@@ -267,6 +269,19 @@ impl Shell {
             "cd" => {
                 let target = match a.first() {
                     None => crate::expand::home(),
+                    Some(n) if n.len() > 1 && n.starts_with('-') && n[1..].chars().all(|c| c.is_ascii_digit()) => {
+                        let k: usize = n[1..].parse().unwrap_or(0);
+                        match k.checked_sub(1).and_then(|i| self.dirhist.get(i)).cloned() {
+                            Some(d) => {
+                                out(&format!("{d}\n"));
+                                d
+                            }
+                            None => {
+                                eprintln!("sob: cd: only {} folders back (see `d`)", self.dirhist.len());
+                                return 1;
+                            }
+                        }
+                    }
                     Some(&"-") => match self.var("OLDPWD") {
                         Some(o) => {
                             out(&format!("{o}\n"));
@@ -281,6 +296,21 @@ impl Shell {
                 };
                 self.cd(&target)
             }
+            "d" => {
+                let home = crate::expand::home();
+                for (i, d) in self.dirhist.iter().enumerate().take(20) {
+                    let short = match d.strip_prefix(&home) {
+                        Some(r) if home != "/" => format!("~{r}"),
+                        _ => d.clone(),
+                    };
+                    out(&format!("\x1b[2m{:>3}\x1b[0m  {short}\n", format!("-{}", i + 1)));
+                }
+                if self.dirhist.is_empty() {
+                    out("no folders yet: cd around first\n");
+                }
+                0
+            }
+            "path" => self.path_builtin(&a),
             "z" => {
                 if a.first() == Some(&"-l") {
                     for (score, p) in self.dirs.ranked(&a[1..]) {
@@ -785,6 +815,100 @@ impl Shell {
         }
     }
 
+    fn path_builtin(&mut self, a: &[&str]) -> i32 {
+        use crate::paths;
+        let cur = self.var("PATH").unwrap_or_default();
+        let home = crate::expand::home();
+        let pwd = self.var("PWD").unwrap_or_default();
+        let set = |sh: &mut Self, p: &str| {
+            sh.set_var("PATH", p);
+            sh.export("PATH");
+        };
+        match a.first().copied() {
+            None | Some("list") | Some("ls") => {
+                let saved = paths::saved();
+                for (i, p) in cur.split(':').filter(|p| !p.is_empty()).enumerate() {
+                    let missing = !Path::new(p).is_dir();
+                    let mark = if saved.iter().any(|s| s == p) { "  \x1b[36msaved\x1b[0m" } else { "" };
+                    let note = if missing { "  \x1b[31mmissing\x1b[0m" } else { "" };
+                    out(&format!("\x1b[2m{:>3}\x1b[0m  {p}{mark}{note}\n", i + 1));
+                }
+                0
+            }
+            Some("add") => {
+                let end = a.contains(&"--end");
+                let dirs: Vec<String> = a[1..].iter().filter(|x| **x != "--end").map(|d| paths::absolute(d, &pwd, &home)).collect();
+                if dirs.is_empty() {
+                    eprintln!("usage: path add DIR... [--end]");
+                    return 2;
+                }
+                for d in &dirs {
+                    if !Path::new(d).is_dir() {
+                        eprintln!("sob: path: {d} isn't a folder (yet). added anyway");
+                    }
+                }
+                let new = if end { paths::merge(&[], &format!("{cur}:{}", dirs.join(":"))) } else { paths::merge(&dirs, &cur) };
+                set(self, &new);
+                let mut saved = paths::saved();
+                for d in &dirs {
+                    saved.retain(|s| s != d);
+                }
+                if end { saved.extend(dirs.iter().cloned()) } else { saved.splice(0..0, dirs.iter().cloned()); }
+                if let Err(e) = paths::save(&saved) {
+                    eprintln!("sob: path: added for now, but couldn't save it: {e}");
+                    return 1;
+                }
+                out(&format!("added {} (saved, new shells get it too)\n", dirs.join(" ")));
+                0
+            }
+            Some("rm") | Some("remove") => {
+                let Some(what) = a.get(1) else {
+                    eprintln!("usage: path rm DIR|NUMBER");
+                    return 2;
+                };
+                let w = if what.parse::<usize>().is_ok() { what.to_string() } else { paths::absolute(what, &pwd, &home) };
+                let (new, gone) = paths::remove(&cur, &w);
+                let Some(gone) = gone else {
+                    eprintln!("sob: path: {what} isn't in PATH");
+                    return 1;
+                };
+                set(self, &new);
+                let mut saved = paths::saved();
+                let n = saved.len();
+                saved.retain(|s| *s != gone);
+                if saved.len() != n {
+                    let _ = paths::save(&saved);
+                }
+                out(&format!("removed {gone}\n"));
+                0
+            }
+            Some("fix") => {
+                let (new, dropped) = paths::fix(&cur);
+                set(self, &new);
+                if dropped.is_empty() {
+                    out("PATH is already tidy\n");
+                } else {
+                    for d in dropped {
+                        out(&format!("dropped {d}\n"));
+                    }
+                }
+                0
+            }
+            Some("edit") => {
+                let f = paths::file();
+                if !f.exists() {
+                    let _ = paths::save(&paths::saved());
+                }
+                let ed = self.var("EDITOR").unwrap_or_else(|| "nano".into());
+                self.run_str(&format!("{ed} '{}'", f.to_string_lossy()))
+            }
+            Some(other) => {
+                eprintln!("sob: path: no `{other}`. try: path, path add DIR, path rm DIR|N, path fix, path edit");
+                2
+            }
+        }
+    }
+
     pub fn cd(&mut self, target: &str) -> i32 {
         let pwd = self.var("PWD").map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| "/".into());
         let mut dest = normalize(&pwd.join(target));
@@ -798,6 +922,13 @@ impl Shell {
             dest = std::env::current_dir().unwrap_or(dest);
         }
         let d = dest.to_string_lossy().into_owned();
+        let old = pwd.to_string_lossy().into_owned();
+        if old != d {
+            self.dirhist.retain(|x| *x != old);
+            self.dirhist.insert(0, old.clone());
+            self.dirhist.retain(|x| *x != d);
+            self.dirhist.truncate(50);
+        }
         self.set_var("OLDPWD", &pwd.to_string_lossy());
         self.set_var("PWD", &d);
         self.export("OLDPWD");

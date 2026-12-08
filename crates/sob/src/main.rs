@@ -5,6 +5,7 @@ mod builtins;
 mod exec;
 mod expand;
 mod parse;
+mod paths;
 mod repl;
 mod z;
 
@@ -27,6 +28,7 @@ impl Validator for Valid {
 
 struct SobPrompt {
     left: String,
+    right: String,
     ok: bool,
 }
 impl Prompt for SobPrompt {
@@ -34,7 +36,7 @@ impl Prompt for SobPrompt {
         Cow::Borrowed(&self.left)
     }
     fn render_prompt_right(&self) -> Cow<'_, str> {
-        Cow::Borrowed("")
+        Cow::Borrowed(&self.right)
     }
     fn render_prompt_indicator(&self, _: PromptEditMode) -> Cow<'_, str> {
         Cow::Owned(if self.ok { "\x1b[32m ❯ \x1b[0m".into() } else { "\x1b[31m ❯ \x1b[0m".into() })
@@ -68,14 +70,47 @@ fn git_branch(dir: &str) -> Option<String> {
     }
 }
 
-fn prompt(sh: &Shell) -> SobPrompt {
+/// "~/crywm/crates/sob" → "~/c/c/sob" once it gets long (the last folder stays whole)
+pub fn shorten(path: &str, max: usize) -> String {
+    if path.chars().count() <= max {
+        return path.to_string();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    let last = parts.len().saturating_sub(1);
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i == last || i == 0 && *p == "~" || p.is_empty() {
+                p.to_string()
+            } else {
+                // keep the dot of hidden folders: .config -> .c
+                let n = if p.starts_with('.') { 2 } else { 1 };
+                p.chars().take(n).collect()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn took(d: std::time::Duration) -> String {
+    let s = d.as_secs_f64();
+    if s < 60.0 {
+        format!("{s:.1}s")
+    } else {
+        format!("{}m{:02}s", s as u64 / 60, s as u64 % 60)
+    }
+}
+
+fn prompt(sh: &Shell, last: Option<std::time::Duration>) -> SobPrompt {
     let pwd = sh.var("PWD").unwrap_or_default();
     let home = expand::home();
     let short = match pwd.strip_prefix(&home) {
         Some(r) if home != "/" => format!("~{r}"),
         _ => pwd.clone(),
     };
-    let mut left = format!("\x1b[1;34m{short}\x1b[0m");
+    let max = sh.var("SOB_PATH_MAX").and_then(|v| v.parse().ok()).unwrap_or(40);
+    let mut left = format!("\x1b[1;34m{}\x1b[0m", shorten(&short, max));
     if let Some(b) = git_branch(&pwd) {
         left.push_str(&format!(" \x1b[35m {b}\x1b[0m"));
     }
@@ -87,7 +122,11 @@ fn prompt(sh: &Shell) -> SobPrompt {
     }
     // terminal title + cwd (OSC 2 / OSC 7)
     eprint!("\x1b]2;{short}\x07\x1b]7;file://{}{pwd}\x07", std::env::var("HOSTNAME").unwrap_or_default());
-    SobPrompt { left, ok: sh.status == 0 }
+    let right = match last {
+        Some(d) if d.as_secs_f64() >= 2.0 => format!("\x1b[2mtook {}\x1b[0m", took(d)),
+        _ => String::new(),
+    };
+    SobPrompt { left, right, ok: sh.status == 0 }
 }
 
 fn config_dir() -> PathBuf {
@@ -99,6 +138,10 @@ fn interactive(mut sh: Shell) -> ! {
     let _ = std::fs::create_dir_all(hist.parent().unwrap());
     sh.set_var("SOB_HISTFILE", &hist.to_string_lossy());
     sh.dirs = z::Dirs::load(hist.with_file_name("dirs"));
+    // saved folders + ~/.local/bin, ~/.cargo/bin... (see `path`)
+    let p = paths::startup(&sh.var("PATH").unwrap_or_default(), &expand::home());
+    sh.set_var("PATH", &p);
+    sh.export("PATH");
     for (k, v) in [("ls", "ls --color=auto"), ("ll", "ls -lh --color=auto"), ("la", "ls -lAh --color=auto"), ("grep", "grep --color=auto"), ("...", "cd ../..")] {
         sh.aliases.insert(k.into(), v.into());
     }
@@ -123,6 +166,7 @@ fn interactive(mut sh: Shell) -> ! {
     if let Ok(h) = history {
         le = le.with_history(h);
     }
+    let mut last: Option<std::time::Duration> = None;
     loop {
         sh.reap(true);
         {
@@ -133,14 +177,16 @@ fn interactive(mut sh: Shell) -> ! {
             k.path = sh.vars.get("PATH").cloned().unwrap_or_default();
             k.home = expand::home();
         }
-        let p = prompt(&sh);
+        let p = prompt(&sh, last.take());
         match le.read_line(&p) {
             Ok(Signal::Success(line)) => {
                 if line.trim().is_empty() {
                     continue;
                 }
                 eprint!("\x1b]2;{}\x07", line.lines().next().unwrap_or(""));
+                let t = std::time::Instant::now();
                 sh.run_str(&line);
+                last = Some(t.elapsed());
                 if let Flow::Exit(n) = sh.flow {
                     sh.exit(n);
                 }
@@ -193,4 +239,15 @@ fn main() {
     let st = sh.run_str(&src);
     let st = if let Flow::Exit(n) = sh.flow { n } else { st };
     sh.exit(st);
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    #[test]
+    fn shortens_long_paths() {
+        assert_eq!(super::shorten("~/crywm", 40), "~/crywm");
+        assert_eq!(super::shorten("~/projects/crywm/crates/sob", 10), "~/p/c/c/sob");
+        assert_eq!(super::shorten("/usr/local/share/applications", 10), "/u/l/s/applications");
+        assert_eq!(super::shorten("~/.config/sob", 5), "~/.c/sob");
+    }
 }

@@ -70,6 +70,8 @@ pub struct Shell {
     pub opt_xtrace: bool,
     pub on_exit: Option<String>,
     pub dirs: crate::z::Dirs,
+    /// folders visited this session, newest first (`d`, `cd -N`)
+    pub dirhist: Vec<String>,
     /// depth of function calls (for `return` outside a function)
     pub depth: usize,
 }
@@ -174,6 +176,7 @@ impl Shell {
             opt_xtrace: false,
             on_exit: None,
             dirs: crate::z::Dirs::default(),
+            dirhist: vec![],
             depth: 0,
         };
         sh.exported.insert("SHLVL".into());

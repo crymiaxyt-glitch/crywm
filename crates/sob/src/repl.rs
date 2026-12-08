@@ -137,6 +137,22 @@ impl SobCompleter {
         } else {
             dir_part.to_string()
         };
+        let (dir_part, lookup) = if std::path::Path::new(&lookup).is_dir() {
+            (dir_part.to_string(), lookup)
+        } else {
+            match expand_short(&lookup) {
+                // keep "~/" if the user typed it
+                Some(full) => {
+                    let shown = match dir_part.strip_prefix('~') {
+                        Some(_) => full.strip_prefix(&home).map(|r| format!("~{r}")).unwrap_or(full.clone()),
+                        None => full.clone(),
+                    };
+                    (format!("{}/", shown.trim_end_matches('/')), full)
+                }
+                None => return vec![],
+            }
+        };
+        let dir_part = dir_part.as_str();
         let Ok(rd) = std::fs::read_dir(&lookup) else { return vec![] };
         let mut hits: Vec<(String, bool)> = vec![];
         for e in rd.flatten() {
@@ -161,6 +177,33 @@ impl SobCompleter {
     }
 }
 
+/// "/u/l/b/" → "/usr/local/bin" when every piece starts exactly one folder
+/// (exact case first, then ignoring case).
+pub fn expand_short(dir: &str) -> Option<String> {
+    let abs = dir.starts_with('/');
+    let mut cur = if abs { std::path::PathBuf::from("/") } else { std::path::PathBuf::from(".") };
+    for piece in dir.split('/').filter(|p| !p.is_empty()) {
+        let next = cur.join(piece);
+        if piece == "." || piece == ".." || next.is_dir() {
+            cur = next;
+            continue;
+        }
+        let names: Vec<String> = std::fs::read_dir(&cur)
+            .ok()?
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        let pick = |m: Vec<&String>| if m.len() == 1 { Some(m[0].clone()) } else { None };
+        let exact = pick(names.iter().filter(|n| n.starts_with(piece)).collect());
+        let lp = piece.to_lowercase();
+        let found = exact.or_else(|| pick(names.iter().filter(|n| n.to_lowercase().starts_with(&lp)).collect()))?;
+        cur = cur.join(found);
+    }
+    let s = cur.to_string_lossy().into_owned();
+    Some(if abs { s } else { s.trim_start_matches("./").to_string() })
+}
+
 impl Completer for SobCompleter {
     fn complete(&mut self, line: &str, pos: usize) -> CompletionResult {
         let pos = pos.min(line.len());
@@ -175,6 +218,14 @@ impl Completer for SobCompleter {
             let mut vars: Vec<&String> = k.vars.iter().filter(|n| n.starts_with(v)).collect();
             vars.sort();
             out.extend(vars.into_iter().map(|n| sug(format!("${n}"), None, true)));
+        } else if command_position(line, start) && word.is_empty() {
+            // Tab on an empty line: folders here (typing one goes there), not
+            // the thousands of commands on PATH
+            for (p, is_dir) in self.files("", true) {
+                if is_dir {
+                    out.push(sug(format!("{}/", escape(&p)), None, false));
+                }
+            }
         } else if command_position(line, start) && !word.contains('/') && !word.starts_with('~') && !word.starts_with('.') {
             out.extend(self.commands(word).into_iter().map(|(n, d)| sug(n, d, true)));
         } else {
@@ -386,6 +437,9 @@ mod tests {
         assert_eq!(v, vec!["$HOME"]);
         let v = values(c.complete("cat /et", 7));
         assert_eq!(v, vec!["/etc/"]);
+        assert_eq!(super::expand_short("/u/sh/"), None.or(super::expand_short("/usr/share/")));
+        assert_eq!(super::expand_short("/us/loca/bi").as_deref(), Some("/usr/local/bin"));
+        assert!(values(c.complete("", 0)).iter().all(|v| v.ends_with('/')), "empty Tab lists folders, not commands");
         let v = values(c.complete("cd /us", 6));
         assert_eq!(v, vec!["/usr/"]);
         assert!(command_position("sudo ", 5));
