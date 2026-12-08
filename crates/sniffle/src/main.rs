@@ -60,6 +60,7 @@ struct Shared {
     loading: bool,
     busy: HashSet<String>,
     msg: Option<(String, bool)>,
+    likes: std::collections::HashMap<String, store::Likes>,
 }
 
 struct Sniffle {
@@ -75,6 +76,13 @@ struct Sniffle {
     cfg: Config,
     last_read: Instant,
     logo: Option<egui::TextureHandle>,
+    /// show the crywm team's plugins (on top); off = only community ones
+    featured: bool,
+    liked: HashSet<String>,
+}
+
+fn featured_off_file() -> std::path::PathBuf {
+    store::plugins_dir().with_file_name("store-hide-featured")
 }
 
 impl Sniffle {
@@ -95,6 +103,8 @@ impl Sniffle {
             installed: store::installed(),
             cfg: Config::load().unwrap_or_default(),
             last_read: Instant::now(),
+            featured: !featured_off_file().exists(),
+            liked: store::liked(),
             logo: image::load_from_memory(include_bytes!("../../../assets/sniffle-128.png")).ok().map(|i| {
                 let i = i.to_rgba8();
                 let img = egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i);
@@ -116,10 +126,16 @@ impl Sniffle {
         let (s, ctx) = (self.shared.clone(), ctx.clone());
         std::thread::spawn(move || {
             let r = store::fetch(&url());
-            let mut g = s.lock().unwrap();
-            g.entries = Some(r);
-            g.loading = false;
+            {
+                let mut g = s.lock().unwrap();
+                g.entries = Some(r);
+                g.loading = false;
+            }
             ctx.request_repaint();
+            if let Ok(l) = store::likes(false) {
+                s.lock().unwrap().likes = l;
+                ctx.request_repaint();
+            }
         });
     }
 
@@ -140,6 +156,7 @@ impl Sniffle {
                     kind: m.kind.clone(),
                     version: m.version.clone(),
                     files: vec![],
+                    featured: false,
                     theme: m.theme.clone(),
                     run: m.run.clone(),
                 })
@@ -274,13 +291,20 @@ impl Sniffle {
         }
         y += 21.0;
         let by = if e.author.is_empty() { kind_label(&e.kind).to_string() } else { format!("{} · {}", kind_label(&e.kind), e.author) };
-        p.text(pos2(x, y), Align2::LEFT_TOP, by, FontId::proportional(11.5), Color32::from_gray(130));
+        let r = p.text(pos2(x, y), Align2::LEFT_TOP, by, FontId::proportional(11.5), Color32::from_gray(130));
+        if e.featured {
+            p.text(pos2(r.max.x + 6.0, y), Align2::LEFT_TOP, "★ featured", FontId::proportional(11.5), accent);
+        }
         y += 19.0;
         let g = p.layout(e.description.clone(), FontId::proportional(12.5), Color32::from_gray(165), w - 32.0);
         p.galley(pos2(x, y), g, Color32::from_gray(165));
         if code {
             badge(&p, pos2(pv.max.x - 8.0, pv.min.y + 8.0), "runs code", WARN);
         }
+        let likes = self.shared.lock().unwrap().likes.get(&e.id).map(|l| l.count).unwrap_or(0);
+        let mine = self.liked.contains(&e.id);
+        let heart = if mine { "♥" } else { "♡" };
+        p.text(pos2(rect.max.x - 16.0, rect.max.y - 14.0), Align2::RIGHT_BOTTOM, format!("{heart} {likes}"), FontId::proportional(12.5), if mine { accent } else { Color32::from_gray(140) });
         if busy {
             badge(&p, pos2(pv.max.x - 8.0, pv.max.y - 26.0), "installing…", accent);
         }
@@ -307,6 +331,26 @@ impl Sniffle {
         if !e.version.is_empty() {
             ui.label(RichText::new(format!("version {}", e.version)).small().color(Color32::from_gray(120)));
         }
+        let like = self.shared.lock().unwrap().likes.get(&e.id).cloned();
+        let mine = self.liked.contains(&e.id);
+        ui.horizontal(|ui| {
+            let n = like.as_ref().map(|l| l.count).unwrap_or(0);
+            let label = format!("{} {}", if mine { "♥" } else { "♡" }, if n == 1 { "1 like".to_string() } else { format!("{n} likes") });
+            let btn = egui::Button::new(RichText::new(label).color(if mine { accent } else { Color32::from_gray(210) })).corner_radius(14);
+            match like.as_ref().filter(|l| !l.url.is_empty()) {
+                Some(l) => {
+                    if ui.add(btn).on_hover_text("likes are 👍 on GitHub: this opens the page, give it a thumbs up").clicked() {
+                        let _ = std::process::Command::new("xdg-open").arg(&l.url).spawn();
+                        store::set_liked(&e.id);
+                        self.liked.insert(e.id.clone());
+                        self.say("give it a 👍 on the page that opened. the count updates in a few minutes", false);
+                    }
+                }
+                None => {
+                    ui.add_enabled(false, btn).on_disabled_hover_text("likes open for this plugin soon");
+                }
+            }
+        });
         ui.add_space(8.0);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::hover());
         preview(ui.painter(), r, e, accent);
@@ -390,6 +434,21 @@ impl Sniffle {
                     self.refresh(ui.ctx());
                 }
                 ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("search plugins").desired_width(220.0));
+                if self.cat != "installed" {
+                    let r = ui.selectable_label(self.featured, if self.featured { "★ featured on" } else { "☆ featured off" }).on_hover_text("the crywm team's own plugins. turn off to see only what the community made");
+                    if r.clicked() {
+                        self.featured = !self.featured;
+                        let f = featured_off_file();
+                        if self.featured {
+                            let _ = std::fs::remove_file(&f);
+                        } else {
+                            if let Some(d) = f.parent() {
+                                let _ = std::fs::create_dir_all(d);
+                            }
+                            let _ = std::fs::write(&f, "");
+                        }
+                    }
+                }
             });
         });
         ui.add_space(8.0);
@@ -411,11 +470,17 @@ impl Sniffle {
         ui.add_space(6.0);
         let q = self.query.trim().to_lowercase();
         let all = self.entries();
-        let shown: Vec<&Entry> = all
+        let likes = self.shared.lock().unwrap().likes.clone();
+        let count = |e: &Entry| likes.get(&e.id).map(|l| l.count).unwrap_or(0);
+        let store_view = self.cat != "installed";
+        let mut shown: Vec<&Entry> = all
             .iter()
             .filter(|e| self.cat.is_empty() || self.cat == "installed" || e.kind == self.cat)
+            .filter(|e| !store_view || self.featured || !e.featured)
             .filter(|e| q.is_empty() || format!("{} {} {} {}", e.name, e.author, e.description, kind_label(&e.kind)).to_lowercase().contains(&q))
             .collect();
+        // featured first, then the most liked, then by name
+        shown.sort_by(|a, b| b.featured.cmp(&a.featured).then(count(b).cmp(&count(a))).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if shown.is_empty() {
                 ui.add_space(40.0);
@@ -427,6 +492,8 @@ impl Sniffle {
                         "nothing installed yet"
                     } else if !q.is_empty() {
                         "nothing matches that"
+                    } else if !self.featured {
+                        "no community plugins here yet. be the first: Submit a plugin (bottom left)"
                     } else {
                         "nothing here yet. make the first one?"
                     };
@@ -437,14 +504,29 @@ impl Sniffle {
             let avail = ui.available_width() - 4.0;
             let cols = ((avail + 14.0) / (250.0 + 14.0)).floor().max(1.0) as usize;
             let w = ((avail - 14.0 * (cols as f32 - 1.0)) / cols as f32).floor();
-            for row in shown.chunks(cols) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 14.0;
-                    for e in row {
-                        self.card(ui, e, w, accent);
-                    }
-                });
-                ui.add_space(14.0);
+            let (feat, rest): (Vec<&Entry>, Vec<&Entry>) = shown.iter().partition(|e| store_view && e.featured);
+            let mut groups = vec![];
+            if !feat.is_empty() {
+                groups.push(("FEATURED · made by the crywm team", feat));
+            }
+            if !rest.is_empty() {
+                groups.push((if store_view && !groups.is_empty() { "FROM THE COMMUNITY · most liked first" } else { "" }, rest));
+            }
+            for (title, list) in groups {
+                if !title.is_empty() {
+                    ui.label(RichText::new(title).size(11.5).strong().color(Color32::from_gray(120)));
+                    ui.add_space(6.0);
+                }
+                for row in list.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        for e in row {
+                            self.card(ui, e, w, accent);
+                        }
+                    });
+                    ui.add_space(14.0);
+                }
+                ui.add_space(6.0);
             }
         });
     }
@@ -497,9 +579,19 @@ fn preview(p: &egui::Painter, r: Rect, e: &Entry, accent: Color32) {
                 "bar-module" => {
                     let bar = Rect::from_center_size(c, vec2(r.width() * 0.8, 22.0));
                     p.rect_filled(bar, 11, Color32::from_rgb(30, 30, 37));
-                    let pill = Rect::from_center_size(bar.right_center() - vec2(44.0, 0.0), vec2(64.0, 16.0));
+                    // what it'd look like in the bar
+                    let sample = match e.id.as_str() {
+                        "uptime" => "up 3h",
+                        "weather" => "☀ 18°C",
+                        "cpu-temp" => "46°C",
+                        "now-playing" => "▶ a song",
+                        _ => e.name.as_str(),
+                    };
+                    let g = p.layout_no_wrap(sample.to_string(), FontId::proportional(10.5), Color32::WHITE);
+                    let pw = g.size().x + 18.0;
+                    let pill = Rect::from_center_size(bar.right_center() - vec2(pw / 2.0 + 12.0, 0.0), vec2(pw, 16.0));
                     p.rect_filled(pill, 8, accent.gamma_multiply(0.3));
-                    p.text(pill.center(), Align2::CENTER_CENTER, "up 3h", FontId::proportional(10.5), Color32::WHITE);
+                    p.galley(pill.center() - g.size() / 2.0, g, Color32::WHITE);
                     p.circle_filled(bar.left_center() + vec2(14.0, 0.0), 3.0, accent);
                 }
                 "launcher" => {

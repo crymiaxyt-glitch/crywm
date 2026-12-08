@@ -1,0 +1,12 @@
+name = "Frost"
+author = "crymiaxyt-glitch"
+description = "icy blue on a cold night"
+kind = "theme"
+version = "1"
+
+[theme]
+active = "#8fd3ff"
+inactive = "#26323d"
+bg = "#141b22"
+bg2 = "#0a0f14"
+accent2 = "#b9a6ff"

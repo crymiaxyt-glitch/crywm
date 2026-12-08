@@ -21,6 +21,8 @@ FILE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,95}$")
 EXTS = {"png", "jpg", "jpeg", "webp", "svg", "md", "txt"}
 CODE_EXTS = {"sh", "py", "js", "rb", "pl", "lua", "json"}
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+# plugins by these authors show as "featured" in sniffle (people can't set it themselves)
+TEAM = {"crymiaxyt-glitch"}
 MAX_FILE = 12 * 1024 * 1024
 
 def fail(msg):
@@ -89,6 +91,7 @@ for pid in sorted(os.listdir(PLUGINS)):
         "kind": kind,
         "version": str(m.get("version", "")),
         "files": files,
+        "featured": str(m.get("author", "")) in TEAM,
     }
     if kind == "theme":
         t = m.get("theme")

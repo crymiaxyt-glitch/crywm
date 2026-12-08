@@ -1,0 +1,12 @@
+name = "Ember"
+author = "crymiaxyt-glitch"
+description = "glowing orange coals on charcoal"
+kind = "theme"
+version = "1"
+
+[theme]
+active = "#ff8a3d"
+inactive = "#3a2a22"
+bg = "#1b1512"
+bg2 = "#0e0b09"
+accent2 = "#ffcf5c"

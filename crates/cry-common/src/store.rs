@@ -38,6 +38,9 @@ pub struct Entry {
     /// files besides plugin.toml, relative to the plugin folder
     #[serde(default)]
     pub files: Vec<String>,
+    /// made by the crywm team (set by build_index.py, not by the plugin)
+    #[serde(default)]
+    pub featured: bool,
     /// theme colours, so the store can preview them before installing
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeColors>,
@@ -229,6 +232,90 @@ pub fn fetch(url: &str) -> Result<Vec<Entry>, String> {
         .collect())
 }
 
+/// The GitHub repo the store lives in (its "likes" issues too).
+pub const REPO: &str = "crymiaxyt-glitch/crywm";
+
+/// A plugin's likes: 👍 on its "likes: <id>" issue (made by a GitHub Action).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Likes {
+    pub count: u32,
+    /// the issue page, where a 👍 is a like
+    pub url: String,
+}
+
+/// Turn GitHub's issue list into likes per plugin id.
+pub fn parse_likes(json: &[u8]) -> Result<std::collections::HashMap<String, Likes>, String> {
+    let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| format!("likes: {e}"))?;
+    let arr = v.as_array().ok_or("likes: not a list")?;
+    let mut out = std::collections::HashMap::new();
+    for i in arr {
+        let Some(id) = i["title"].as_str().and_then(|t| t.strip_prefix("likes: ")) else { continue };
+        if !valid_id(id.trim()) {
+            continue;
+        }
+        let count = i["reactions"]["+1"].as_u64().unwrap_or(0) as u32;
+        let url = i["html_url"].as_str().unwrap_or("").to_string();
+        out.insert(id.trim().to_string(), Likes { count, url });
+    }
+    Ok(out)
+}
+
+fn likes_cache() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache"))
+        .join("crywm/store-likes.json")
+}
+
+/// Likes for every plugin. GitHub allows 60 anonymous calls an hour, so the
+/// answer is kept for 10 minutes (`fresh` skips that).
+pub fn likes(fresh: bool) -> Result<std::collections::HashMap<String, Likes>, String> {
+    let cache = likes_cache();
+    let young = cache.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a < std::time::Duration::from_secs(600));
+    if young && !fresh {
+        if let Ok(b) = std::fs::read(&cache) {
+            if let Ok(m) = parse_likes(&b) {
+                return Ok(m);
+            }
+        }
+    }
+    let url = std::env::var("CRYWM_STORE_LIKES").unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/issues?labels=likes&state=open&per_page=100"));
+    match get(&url) {
+        Ok(b) => {
+            let m = parse_likes(&b)?;
+            if let Some(d) = cache.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(&cache, &b);
+            Ok(m)
+        }
+        // offline or rate limited: an old answer beats none
+        Err(e) => std::fs::read(&cache).ok().and_then(|b| parse_likes(&b).ok()).ok_or(e),
+    }
+}
+
+/// Plugins you liked from this computer (so the heart stays filled).
+fn liked_file() -> PathBuf {
+    data_dir().join("store-liked")
+}
+
+pub fn liked() -> std::collections::HashSet<String> {
+    std::fs::read_to_string(liked_file()).unwrap_or_default().lines().map(str::trim).filter(|l| valid_id(l)).map(String::from).collect()
+}
+
+pub fn set_liked(id: &str) {
+    let mut l = liked();
+    if l.insert(id.to_string()) {
+        let mut v: Vec<_> = l.into_iter().collect();
+        v.sort();
+        let f = liked_file();
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, v.join("\n") + "\n");
+    }
+}
+
 /// Download a plugin. A preset or theme is applied separately (see `apply`).
 pub fn install(url: &str, e: &Entry) -> Result<(), String> {
     install_in(&Dirs::user(), url, e)
@@ -357,6 +444,15 @@ pub fn apply(cfg: &mut crate::config::Config, m: &Manifest) -> Result<String, St
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn likes_from_github() {
+        let j = br#"[{"title":"likes: peach","html_url":"https://x/1","reactions":{"+1":4}},{"title":"bug","html_url":"u","reactions":{"+1":9}},{"title":"likes: ../bad","reactions":{"+1":1}}]"#;
+        let m = parse_likes(j).unwrap();
+        assert_eq!(m.len(), 1);
+        assert_eq!(m["peach"], Likes { count: 4, url: "https://x/1".into() });
+    }
+
     use super::*;
 
     #[test]
@@ -411,6 +507,7 @@ mod tests {
             kind: "wallpapers".into(),
             version: String::new(),
             files: vec!["dunes.png".into()],
+            featured: false,
             theme: None,
             run: None,
         };
@@ -454,6 +551,7 @@ mod tests {
             kind: "bar-module".into(),
             version: String::new(),
             files: vec!["up.sh".into()],
+            featured: false,
             theme: None,
             run: Some(run.clone()),
         };

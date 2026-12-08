@@ -1,0 +1,9 @@
+name = "Define"
+author = "crymiaxyt-glitch"
+description = "look up what an english word means. type \"def word\" in the launcher"
+kind = "launcher"
+version = "1"
+
+[run]
+exec = "define.py"
+keyword = "def"

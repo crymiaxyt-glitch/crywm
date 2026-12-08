@@ -1,0 +1,10 @@
+name = "Now playing"
+author = "crymiaxyt-glitch"
+description = "the song that's playing (spotify, browsers, mpv…). click to pause or play. needs playerctl"
+kind = "bar-module"
+version = "1"
+
+[run]
+exec = "now-playing.sh"
+interval = 3
+click = "playerctl play-pause"

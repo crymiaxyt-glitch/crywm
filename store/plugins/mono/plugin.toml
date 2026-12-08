@@ -1,0 +1,12 @@
+name = "Mono"
+author = "crymiaxyt-glitch"
+description = "black white and grey nothing else"
+kind = "theme"
+version = "1"
+
+[theme]
+active = "#e8e8e8"
+inactive = "#2e2e2e"
+bg = "#161616"
+bg2 = "#0b0b0b"
+accent2 = "#9a9a9a"

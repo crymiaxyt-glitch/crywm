@@ -1,0 +1,15 @@
+name = "Cozy"
+author = "crymiaxyt-glitch"
+description = "medium gaps soft round corners gentle shadows calm animations"
+kind = "preset"
+version = "1"
+
+[look]
+gaps = 10
+border = 2
+radius = 14
+shadows = true
+glow = false
+shadow_size = 18
+shadow_opacity = 0.35
+dim_inactive = 0.08

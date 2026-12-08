@@ -1,0 +1,12 @@
+name = "Lavender"
+author = "crymiaxyt-glitch"
+description = "soft purple with a little pink"
+kind = "theme"
+version = "1"
+
+[theme]
+active = "#c3a6ff"
+inactive = "#2f2a3d"
+bg = "#1a1724"
+bg2 = "#0f0d16"
+accent2 = "#ff9ecf"

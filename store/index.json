@@ -10,6 +10,7 @@
    "files": [
     "auto-grid.py"
    ],
+   "featured": true,
    "run": {
     "exec": "auto-grid.py",
     "interval": 0,
@@ -24,7 +25,71 @@
    "description": "big gaps round corners soft shadows",
    "kind": "preset",
    "version": "1",
-   "files": []
+   "files": [],
+   "featured": true
+  },
+  {
+   "id": "cozy",
+   "name": "Cozy",
+   "author": "crymiaxyt-glitch",
+   "description": "medium gaps soft round corners gentle shadows calm animations",
+   "kind": "preset",
+   "version": "1",
+   "files": [],
+   "featured": true
+  },
+  {
+   "id": "cpu-temp",
+   "name": "CPU temperature",
+   "author": "crymiaxyt-glitch",
+   "description": "how hot your processor is, with the hottest sensor in the tooltip",
+   "kind": "bar-module",
+   "version": "1",
+   "files": [
+    "cpu-temp.sh"
+   ],
+   "featured": true,
+   "run": {
+    "exec": "cpu-temp.sh",
+    "interval": 5,
+    "click": "",
+    "keyword": ""
+   }
+  },
+  {
+   "id": "define",
+   "name": "Define",
+   "author": "crymiaxyt-glitch",
+   "description": "look up what an english word means. type \"def word\" in the launcher",
+   "kind": "launcher",
+   "version": "1",
+   "files": [
+    "define.py"
+   ],
+   "featured": true,
+   "run": {
+    "exec": "define.py",
+    "interval": 0,
+    "click": "",
+    "keyword": "def"
+   }
+  },
+  {
+   "id": "ember",
+   "name": "Ember",
+   "author": "crymiaxyt-glitch",
+   "description": "glowing orange coals on charcoal",
+   "kind": "theme",
+   "version": "1",
+   "files": [],
+   "featured": true,
+   "theme": {
+    "active": "#ff8a3d",
+    "inactive": "#3a2a22",
+    "bg": "#1b1512",
+    "bg2": "#0e0b09",
+    "accent2": "#ffcf5c"
+   }
   },
   {
    "id": "emoji",
@@ -36,11 +101,46 @@
    "files": [
     "emoji.py"
    ],
+   "featured": true,
    "run": {
     "exec": "emoji.py",
     "interval": 0,
     "click": "",
     "keyword": "em"
+   }
+  },
+  {
+   "id": "frost",
+   "name": "Frost",
+   "author": "crymiaxyt-glitch",
+   "description": "icy blue on a cold night",
+   "kind": "theme",
+   "version": "1",
+   "files": [],
+   "featured": true,
+   "theme": {
+    "active": "#8fd3ff",
+    "inactive": "#26323d",
+    "bg": "#141b22",
+    "bg2": "#0a0f14",
+    "accent2": "#b9a6ff"
+   }
+  },
+  {
+   "id": "lavender",
+   "name": "Lavender",
+   "author": "crymiaxyt-glitch",
+   "description": "soft purple with a little pink",
+   "kind": "theme",
+   "version": "1",
+   "files": [],
+   "featured": true,
+   "theme": {
+    "active": "#c3a6ff",
+    "inactive": "#2f2a3d",
+    "bg": "#1a1724",
+    "bg2": "#0f0d16",
+    "accent2": "#ff9ecf"
    }
   },
   {
@@ -51,6 +151,7 @@
    "kind": "theme",
    "version": "1",
    "files": [],
+   "featured": true,
    "theme": {
     "active": "#9fd48f",
     "inactive": "#33402e",
@@ -67,12 +168,48 @@
    "kind": "theme",
    "version": "1",
    "files": [],
+   "featured": true,
    "theme": {
     "active": "#6ea8fe",
     "inactive": "#26304a",
     "bg": "#131826",
     "bg2": "#0a0d16",
     "accent2": "#9d7cff"
+   }
+  },
+  {
+   "id": "mono",
+   "name": "Mono",
+   "author": "crymiaxyt-glitch",
+   "description": "black white and grey nothing else",
+   "kind": "theme",
+   "version": "1",
+   "files": [],
+   "featured": true,
+   "theme": {
+    "active": "#e8e8e8",
+    "inactive": "#2e2e2e",
+    "bg": "#161616",
+    "bg2": "#0b0b0b",
+    "accent2": "#9a9a9a"
+   }
+  },
+  {
+   "id": "now-playing",
+   "name": "Now playing",
+   "author": "crymiaxyt-glitch",
+   "description": "the song that's playing (spotify, browsers, mpv…). click to pause or play. needs playerctl",
+   "kind": "bar-module",
+   "version": "1",
+   "files": [
+    "now-playing.sh"
+   ],
+   "featured": true,
+   "run": {
+    "exec": "now-playing.sh",
+    "interval": 3,
+    "click": "playerctl play-pause",
+    "keyword": ""
    }
   },
   {
@@ -83,6 +220,7 @@
    "kind": "theme",
    "version": "1",
    "files": [],
+   "featured": true,
    "theme": {
     "active": "#ffb38a",
     "inactive": "#3a2f2a",
@@ -101,10 +239,29 @@
    "files": [
     "uptime.sh"
    ],
+   "featured": true,
    "run": {
     "exec": "uptime.sh",
     "interval": 60,
     "click": "",
+    "keyword": ""
+   }
+  },
+  {
+   "id": "weather",
+   "name": "Weather",
+   "author": "crymiaxyt-glitch",
+   "description": "the weather where you are in the bar. click for the next days. uses wttr.in",
+   "kind": "bar-module",
+   "version": "1",
+   "files": [
+    "weather.sh"
+   ],
+   "featured": true,
+   "run": {
+    "exec": "weather.sh",
+    "interval": 900,
+    "click": "sh -c 'xdg-open https://wttr.in'",
     "keyword": ""
    }
   },
@@ -115,7 +272,8 @@
    "description": "no gaps no shadows no glow just windows",
    "kind": "preset",
    "version": "1",
-   "files": []
+   "files": [],
+   "featured": true
   }
  ]
 }

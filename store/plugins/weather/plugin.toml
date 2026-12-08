@@ -1,0 +1,10 @@
+name = "Weather"
+author = "crymiaxyt-glitch"
+description = "the weather where you are in the bar. click for the next days. uses wttr.in"
+kind = "bar-module"
+version = "1"
+
+[run]
+exec = "weather.sh"
+interval = 900
+click = "sh -c 'xdg-open https://wttr.in'"

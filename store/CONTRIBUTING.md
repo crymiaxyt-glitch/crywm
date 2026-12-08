@@ -117,3 +117,9 @@ it gets 5 seconds to answer
 - scripts can be sh python js ruby perl or lua and must only use their own folder
 - no downloading and running other code no hiding what it does
 - every pull request gets read before its merged
+
+## likes and featured
+
+every plugin gets a page on github called `likes: <id>` (made for you after your plugin is merged). a 👍 on it is a like and sniffle sorts community plugins by likes
+
+plugins made by the crywm team show as featured at the top. you can't mark your own plugin featured, and anyone can turn the featured row off in sniffle to see only community plugins

@@ -1,0 +1,9 @@
+name = "CPU temperature"
+author = "crymiaxyt-glitch"
+description = "how hot your processor is, with the hottest sensor in the tooltip"
+kind = "bar-module"
+version = "1"
+
+[run]
+exec = "cpu-temp.sh"
+interval = 5
