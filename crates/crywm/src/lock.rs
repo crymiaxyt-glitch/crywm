@@ -248,6 +248,10 @@ impl CryState {
     /// Any input: tell idle watchers, restart our own idle clock.
     pub fn activity(&mut self) {
         self.last_activity = Instant::now();
+        self.last_input = Instant::now();
+        if self.blanked {
+            self.unblank();
+        }
         let seat = self.seat.clone();
         self.idle_notifier.notify_activity(&seat);
     }
@@ -257,6 +261,11 @@ impl CryState {
         self.inhibitors.retain(|s| s.is_alive());
         let inhibited = !self.inhibitors.is_empty();
         self.idle_notifier.set_is_inhibited(inhibited);
+        let idle = self.last_input.elapsed().as_secs();
+        if should_blank(self.cfg.general.screen_off_minutes, idle, inhibited, self.blanked) {
+            tracing::info!("idle for {} s: screen off", idle);
+            self.blank();
+        }
         let m = self.cfg.general.lock_after_minutes;
         if m == 0 || inhibited || self.locked.is_some() {
             return;
@@ -266,6 +275,24 @@ impl CryState {
             self.last_activity = Instant::now();
             self.spawn_locker();
         }
+    }
+
+    /// Idle: switch every monitor off (DPMS). Rendering pauses until input.
+    pub fn blank(&mut self) {
+        self.blanked = true;
+        if let crate::state::Backend::Udev(_) = &self.backend {
+            crate::udev::blank(self);
+        }
+    }
+
+    /// Input after idle: monitors back on, redraw, night light again.
+    pub fn unblank(&mut self) {
+        self.blanked = false;
+        tracing::info!("input: screen on");
+        if let crate::state::Backend::Udev(_) = &self.backend {
+            crate::udev::unblank(self);
+        }
+        self.request_redraw();
     }
 
     /// Lock now (keybind / IPC / idle), or restart a dead locker.
@@ -282,5 +309,24 @@ impl CryState {
         } else {
             tracing::warn!("lock: cry-lock is not installed");
         }
+    }
+}
+
+/// Turn the monitors off now? (pure, so it can be tested without a screen)
+pub fn should_blank(minutes: u64, idle_secs: u64, inhibited: bool, blanked: bool) -> bool {
+    minutes > 0 && !inhibited && !blanked && idle_secs >= minutes * 60
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_blank;
+
+    #[test]
+    fn blank_rules() {
+        assert!(!should_blank(0, 99_999, false, false), "0 = never");
+        assert!(!should_blank(10, 599, false, false));
+        assert!(should_blank(10, 600, false, false));
+        assert!(!should_blank(10, 9_999, true, false), "video player holds it off");
+        assert!(!should_blank(10, 9_999, false, true), "already off");
     }
 }

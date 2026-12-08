@@ -222,6 +222,9 @@ pub struct General {
     /// lock the screen (cry-lock) after this many idle minutes; 0 = never.
     /// Apps playing video can hold this off (idle-inhibit).
     pub lock_after_minutes: u64,
+    /// turn the monitors off after this many idle minutes; 0 = never.
+    /// Any key or mouse movement wakes them; video players hold it off.
+    pub screen_off_minutes: u64,
     /// the desktop picked in setup: "de" (every cry app), "hybrid", "minimal" ("" = custom)
     pub desktop: String,
     /// start PipeWire (sound, screen sharing) when nothing else did
@@ -301,6 +304,7 @@ impl Default for General {
             new_window: "after".into(),
             auto_reload: true,
             lock_after_minutes: 0,
+            screen_off_minutes: 10,
             desktop: String::new(),
             start_audio: true,
         }

@@ -164,6 +164,8 @@ pub fn init(event_loop: &mut EventLoop<'static, CryState>, state: &mut CryState)
                 // whoever had the screen meanwhile may have reset the gamma
                 u.gamma.clear();
             }
+            state.blanked = false;
+            state.last_input = std::time::Instant::now();
             schedule_all(state);
             state.update_night();
         }
@@ -447,6 +449,35 @@ pub fn scan_connectors(state: &mut CryState, probe: bool) {
     schedule_all(state);
 }
 
+/// Idle: DPMS off on every monitor. `render_surface` stays away until
+/// `unblank`, since queueing a frame would switch the monitor back on.
+pub fn blank(state: &mut CryState) {
+    let Backend::Udev(u) = &mut state.backend else { return };
+    for s in u.surfaces.values_mut() {
+        if let Err(e) = s.drm.with_compositor(|c| c.clear()) {
+            tracing::warn!("screen off: {e:?}");
+        }
+        // a frame in flight never gets its vblank now
+        s.queued = false;
+        s.scheduled = false;
+        s.redraw = true;
+    }
+}
+
+/// Monitors back on: the next queued frame re-enables each CRTC.
+pub fn unblank(state: &mut CryState) {
+    if let Backend::Udev(u) = &mut state.backend {
+        for s in u.surfaces.values_mut() {
+            s.queued = false;
+            s.scheduled = false;
+        }
+        // a modeset can drop the gamma ramp
+        u.gamma.clear();
+    }
+    schedule_all(state);
+    state.update_night();
+}
+
 /// Ask every monitor to redraw at its next opportunity.
 pub fn schedule_all(state: &mut CryState) {
     let Backend::Udev(u) = &mut state.backend else { return };
@@ -486,7 +517,7 @@ fn render_surface(state: &mut CryState, crtc: crtc::Handle) {
     };
     if let Some(s) = u.surfaces.get_mut(&crtc) {
         s.scheduled = false;
-        if s.queued || !u.session.is_active() {
+        if s.queued || !u.session.is_active() || state.blanked {
             s.redraw = true;
             state.backend = Backend::Udev(u);
             return;

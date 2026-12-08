@@ -489,6 +489,18 @@ impl Setup {
                 ui.label(egui::RichText::new("never (mod+shift+L locks any time)").weak());
             }
         });
+        row(ui, "screen off after", |ui| {
+            let m = &mut self.cfg.general.screen_off_minutes;
+            let mut on = *m > 0;
+            if ui.checkbox(&mut on, "").changed() {
+                *m = if on { 10 } else { 0 };
+            }
+            if *m > 0 {
+                ui.add(egui::Slider::new(m, 1..=120).suffix(" min idle"));
+            } else {
+                ui.label(egui::RichText::new("never").weak());
+            }
+        });
         let c = &mut self.desk.power.cfg;
         row(ui, "lock command", |ui| {
             ui.add(egui::TextEdit::singleline(&mut c.lock_cmd).hint_text("empty = no lock button").desired_width(220.0));

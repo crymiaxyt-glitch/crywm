@@ -157,6 +157,10 @@ pub struct CryState {
     /// surfaces asking us not to go idle (video players)
     pub inhibitors: Vec<WlSurface>,
     pub last_activity: Instant,
+    /// last input, for turning the screen off (the lock resets `last_activity`)
+    pub last_input: Instant,
+    /// monitors are off because of idle
+    pub blanked: bool,
     /// Some = the session is locked (see lock.rs)
     pub locked: Option<crate::lock::Locked>,
     pub session_lock_state: smithay::wayland::session_lock::SessionLockManagerState,
@@ -390,6 +394,8 @@ impl CryState {
             idle_inhibit_state,
             inhibitors: vec![],
             last_activity: Instant::now(),
+            last_input: Instant::now(),
+            blanked: false,
             dmabuf: None,
             seat,
             workspaces,
