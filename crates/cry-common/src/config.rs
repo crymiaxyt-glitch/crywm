@@ -19,6 +19,25 @@ pub struct Config {
     pub monitors: Vec<MonitorCfg>,
     /// warmer colours in the evening (real monitors only)
     pub night: Night,
+    /// tell me when GitHub has a newer crywm
+    pub updates: Updates,
+}
+
+/// Update checks against the GitHub repo crywm was built from.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Updates {
+    /// check on login and every few hours, and notify when behind
+    pub check: bool,
+    pub branch: String,
+    /// "owner/repo" on GitHub; empty = the repo this build was cloned from
+    pub repo: String,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Updates { check: true, branch: "main".into(), repo: String::new() }
+    }
 }
 
 /// Night light: tints the screen warm between `from` and `to` (24 h clock).
@@ -387,6 +406,7 @@ impl Default for Config {
             components: Components::default(),
             monitors: vec![],
             night: Night::default(),
+            updates: Updates::default(),
         }
     }
 }

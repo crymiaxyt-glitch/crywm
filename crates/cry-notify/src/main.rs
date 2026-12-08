@@ -477,6 +477,7 @@ impl App for Notify {
 
 /// `cry-notify send [-a app] [-u low|normal|critical] [-t ms] [-i icon] [-r id] [-A key=label]... summary [body]`
 fn send(args: &[String]) -> zbus::Result<u32> {
+    let mut wait = false;
     let mut app = "cry-notify".to_string();
     let mut urgency: u8 = 1;
     let mut timeout: i32 = -1;
@@ -488,6 +489,7 @@ fn send(args: &[String]) -> zbus::Result<u32> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-a" => app = it.next().cloned().unwrap_or_default(),
+            "-w" | "--wait" => wait = true,
             "-u" => {
                 urgency = match it.next().map(String::as_str) {
                     Some("low") => 0,
@@ -512,8 +514,41 @@ fn send(args: &[String]) -> zbus::Result<u32> {
     let conn = zbus::blocking::Connection::session()?;
     let mut hints: HashMap<&str, Value> = HashMap::new();
     hints.insert("urgency", Value::U8(urgency));
+    // listen before sending so a quick click isn't missed
+    let signals = if wait {
+        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(IFACE)?.path(PATH)?.build();
+        Some(zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(16))?)
+    } else {
+        None
+    };
     let reply = conn.call_method(Some(IFACE), PATH, Some(IFACE), "Notify", &(app, replaces, icon, summary, body, actions, hints, timeout))?;
-    reply.body().deserialize::<u32>()
+    let id = reply.body().deserialize::<u32>()?;
+    if let Some(signals) = signals {
+        // -w: print the clicked action's key (nothing if dismissed) and exit
+        for m in signals {
+            let m = m?;
+            let h = m.header();
+            match h.member().map(|n| n.as_str()) {
+                Some("ActionInvoked") => {
+                    if let Ok((nid, key)) = m.body().deserialize::<(u32, String)>() {
+                        if nid == id {
+                            println!("{key}");
+                            std::process::exit(0);
+                        }
+                    }
+                }
+                Some("NotificationClosed") => {
+                    if let Ok((nid, _)) = m.body().deserialize::<(u32, u32)>() {
+                        if nid == id {
+                            std::process::exit(0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(id)
 }
 
 fn main() {
@@ -530,7 +565,8 @@ fn main() {
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("cry-notify — notification daemon. Config: {}", NotifyConfig::path().display());
-        println!("  cry-notify send [-a app] [-u low|normal|critical] [-t ms] [-i icon] [-r id] [-A key=label] summary [body]");
+        println!("  cry-notify send [-a app] [-u low|normal|critical] [-t ms] [-i icon] [-r id] [-A key=label] [-w] summary [body]");
+        println!("  -w waits and prints the key of the clicked action");
         return;
     }
     let res = cry_shell::run(|waker| {

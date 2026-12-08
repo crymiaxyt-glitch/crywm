@@ -2,6 +2,7 @@
 
 mod capture;
 mod gesture;
+mod update;
 mod screencopy;
 mod components;
 mod config;
@@ -33,6 +34,8 @@ usage: crywm [option]
   --settings    open Settings (same as running crywm-setup)
   --setup-cli   the 10-step setup in the terminal instead
   --check       validate ~/.config/crywm/config and exit
+  --update      pull the latest crywm from github, build and install it
+  --update-check  say how many updates behind github you are
   --wallpapers [pack ...]   download wallpapers from github (no pack = list them)
   --nested      force running in a window inside your current desktop
   --tty         force running on the real hardware (from a TTY)
@@ -62,6 +65,12 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    if has("--update") {
+        std::process::exit(update::update());
+    }
+    if has("--update-check") {
+        std::process::exit(update::print_status());
     }
     if has("--check") {
         match Config::load() {
@@ -297,6 +306,9 @@ fn run(cfg: Config, nested: bool, headless: Option<Vec<(i32, i32)>>, open_setup:
 
     state.update_night();
     state.start_night_timer();
+    if !is_headless {
+        update::start_checker();
+    }
 
     // flush replies to clients on every loop iteration, not just after frames
     event_loop.run(None, &mut state, |state| {

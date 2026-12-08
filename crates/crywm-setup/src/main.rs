@@ -92,6 +92,8 @@ struct Setup {
     installed: Option<Vec<cry_common::desktop::App>>,
     /// result of the last preset / default-app change
     preset_msg: String,
+    /// result of "Check for updates" (filled by a background thread)
+    update_msg: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl Setup {
@@ -122,6 +124,7 @@ impl Setup {
             display: display::Display::default(),
             installed: None,
             preset_msg: String::new(),
+            update_msg: Default::default(),
             icon,
             terminals,
             launchers,

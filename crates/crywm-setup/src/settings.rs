@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 
-use crate::{card, config, section, Setup};
+use crate::{card, config, row, section, Setup};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Ico {
@@ -62,7 +62,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("notify", "notifications popup do not disturb dnd mako"),
     ("osd", "volume brightness sound audio media keys"),
     ("power", "shutdown restart reboot sleep suspend hibernate lock log out logout"),
-    ("about", "version info config folder log ipc wizard reload help cheat sheet"),
+    ("about", "version info config folder log ipc wizard reload help cheat sheet update updates github"),
     ("colors", "theme accent border gradient color dark"),
     ("wallpaper", "background image picture download"),
     ("effects", "shadow glow blur animation motion opacity dim transparency"),
@@ -431,6 +431,38 @@ impl Setup {
             if ui.button("Run the setup wizard").clicked() {
                 self.wizard = true;
                 self.step = 0;
+            }
+        });
+        section(ui, "updates");
+        row(ui, "check github", |ui| {
+            ui.checkbox(&mut self.cfg.updates.check, "");
+            ui.label(RichText::new("a notification tells you how many updates you're behind").weak());
+        });
+        ui.horizontal(|ui| {
+            let crywm = crate::desk::cry_bin("crywm");
+            let msg = self.update_msg.clone();
+            if ui.button("Check now").clicked() {
+                *msg.lock().unwrap() = Some("checking…".into());
+                let ctx = ui.ctx().clone();
+                let crywm = crywm.clone();
+                let msg = msg.clone();
+                std::thread::spawn(move || {
+                    let out = std::process::Command::new(&crywm).arg("--update-check").output();
+                    let text = match out {
+                        Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+                        Err(e) => format!("can't run crywm: {e}"),
+                    };
+                    *msg.lock().unwrap() = Some(text);
+                    ctx.request_repaint();
+                });
+            }
+            if ui.button("Update now").clicked() {
+                let t = &self.cfg.general.terminal;
+                let _ = std::process::Command::new("sh").arg("-c").arg(format!("{t} -e '{crywm}' --update")).spawn();
+            }
+            let shown = msg.lock().unwrap().clone();
+            if let Some(m) = shown {
+                ui.label(RichText::new(m).color(accent));
             }
         });
         let m = if self.cfg.general.modkey == "alt" { "Alt" } else { "Super" };

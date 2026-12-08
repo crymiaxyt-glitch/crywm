@@ -8,6 +8,7 @@ pub mod fonts;
 pub mod ipc;
 pub mod sys;
 pub mod trash;
+pub mod update;
 pub mod walls;
 
 /// Is `bin` on PATH?
