@@ -123,8 +123,19 @@ pub fn plugins_dir() -> PathBuf {
     data_dir().join("plugins")
 }
 
-fn walls_dir(id: &str) -> PathBuf {
-    crate::walls::wall_dir().join(format!("plugin-{id}"))
+/// where plugins go (separate so tests don't touch the environment)
+struct Dirs {
+    plugins: PathBuf,
+    walls: PathBuf,
+}
+
+impl Dirs {
+    fn user() -> Dirs {
+        Dirs { plugins: plugins_dir(), walls: crate::walls::wall_dir() }
+    }
+    fn walls_of(&self, id: &str) -> PathBuf {
+        self.walls.join(format!("plugin-{id}"))
+    }
 }
 
 fn base(url: &str) -> String {
@@ -157,6 +168,10 @@ pub fn fetch(url: &str) -> Result<Vec<Entry>, String> {
 
 /// Download a plugin. A preset or theme is applied separately (see `apply`).
 pub fn install(url: &str, e: &Entry) -> Result<(), String> {
+    install_in(&Dirs::user(), url, e)
+}
+
+fn install_in(d: &Dirs, url: &str, e: &Entry) -> Result<(), String> {
     check_entry(e)?;
     let src = format!("{}/plugins/{}", base(url), e.id);
     let manifest = get(&format!("{src}/plugin.toml"))?;
@@ -164,8 +179,8 @@ pub fn install(url: &str, e: &Entry) -> Result<(), String> {
     if m.id != e.id || m.kind != e.kind {
         return Err(format!("{}: plugin.toml doesn't match the index", e.id));
     }
-    let dir = plugins_dir().join(&e.id);
-    let tmp = plugins_dir().join(format!(".{}.part", e.id));
+    let dir = d.plugins.join(&e.id);
+    let tmp = d.plugins.join(format!(".{}.part", e.id));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|err| err.to_string())?;
     let fail = |err: String| {
@@ -180,7 +195,7 @@ pub fn install(url: &str, e: &Entry) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::rename(&tmp, &dir).map_err(|err| fail(err.to_string()))?;
     if e.kind == "wallpapers" {
-        let w = walls_dir(&e.id);
+        let w = d.walls_of(&e.id);
         std::fs::create_dir_all(&w).map_err(|err| err.to_string())?;
         for f in e.files.iter().filter(|f| !f.ends_with(".md")) {
             std::fs::copy(dir.join(f), w.join(f)).map_err(|err| err.to_string())?;
@@ -190,11 +205,15 @@ pub fn install(url: &str, e: &Entry) -> Result<(), String> {
 }
 
 pub fn remove(id: &str) -> Result<(), String> {
+    remove_in(&Dirs::user(), id)
+}
+
+fn remove_in(d: &Dirs, id: &str) -> Result<(), String> {
     if !valid_id(id) {
         return Err("bad id".into());
     }
-    let _ = std::fs::remove_dir_all(walls_dir(id));
-    std::fs::remove_dir_all(plugins_dir().join(id)).map_err(|e| e.to_string())
+    let _ = std::fs::remove_dir_all(d.walls_of(id));
+    std::fs::remove_dir_all(d.plugins.join(id)).map_err(|e| e.to_string())
 }
 
 pub fn read_manifest(dir: &Path) -> Option<Manifest> {
@@ -204,7 +223,11 @@ pub fn read_manifest(dir: &Path) -> Option<Manifest> {
 
 /// Installed plugins, by name.
 pub fn installed() -> Vec<Manifest> {
-    let mut v: Vec<Manifest> = std::fs::read_dir(plugins_dir())
+    installed_in(&plugins_dir())
+}
+
+fn installed_in(dir: &Path) -> Vec<Manifest> {
+    let mut v: Vec<Manifest> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -317,24 +340,23 @@ mod tests {
             theme: None,
         };
         std::fs::write(srv.join("index.json"), serde_json::to_string(&serde_json::json!({ "plugins": [e] })).unwrap()).unwrap();
-        std::env::set_var("XDG_DATA_HOME", tmp.join("data"));
+        let d = Dirs { plugins: tmp.join("plugins"), walls: tmp.join("walls") };
         let url = format!("file://{}", srv.display());
         let list = fetch(&url).unwrap();
         assert_eq!(list, vec![e.clone()]);
-        install(&url, &e).unwrap();
-        assert!(is_installed("dunes"));
-        assert!(crate::walls::wall_dir().join("plugin-dunes/dunes.png").is_file());
-        assert_eq!(installed().len(), 1);
+        install_in(&d, &url, &e).unwrap();
+        assert!(d.plugins.join("dunes/plugin.toml").is_file());
+        assert!(d.walls.join("plugin-dunes/dunes.png").is_file());
+        assert_eq!(installed_in(&d.plugins).len(), 1);
         // a manifest that lies about its id is refused
         let mut bad = e.clone();
         bad.id = "other".into();
         std::fs::create_dir_all(srv.join("plugins/other")).unwrap();
         std::fs::copy(pd.join("plugin.toml"), srv.join("plugins/other/plugin.toml")).unwrap();
-        assert!(install(&url, &bad).is_err());
-        assert!(!is_installed("other"));
-        remove("dunes").unwrap();
-        assert!(!is_installed("dunes") && !crate::walls::wall_dir().join("plugin-dunes").exists());
-        std::env::remove_var("XDG_DATA_HOME");
+        assert!(install_in(&d, &url, &bad).is_err());
+        assert!(!d.plugins.join("other").exists());
+        remove_in(&d, "dunes").unwrap();
+        assert!(!d.plugins.join("dunes").exists() && !d.walls.join("plugin-dunes").exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
