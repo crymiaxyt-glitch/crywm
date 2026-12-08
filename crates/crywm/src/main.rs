@@ -34,8 +34,8 @@ usage: crywm [option]
   --settings    open Settings (same as running crywm-setup)
   --setup-cli   the 10-step setup in the terminal instead
   --check       validate ~/.config/crywm/config and exit
-  --update      pull the latest crywm from github, build and install it
-  --update-check  say how many updates behind github you are
+  --update      install the newest crywm release from github
+  --update-check  say how many releases behind you are
   --wallpapers [pack ...]   download wallpapers from github (no pack = list them)
   --nested      force running in a window inside your current desktop
   --tty         force running on the real hardware (from a TTY)
