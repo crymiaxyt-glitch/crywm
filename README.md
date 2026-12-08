@@ -1,14 +1,15 @@
-<p align="center"><img src="assets/crywm-128.png" width="110" alt="crywm"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="assets/crywm-dark-128.png"><img src="assets/crywm-128.png" width="110" alt="crywm"></picture></p>
 
 <h1 align="center">crywm</h1>
 
 <p align="center">a tiling wayland compositor in rust with its own little desktop</p>
 
 <p align="center">
-<img src="assets/tearminal-64.png" width="44" alt="tearminal">
-<img src="assets/puddle-64.png" width="44" alt="puddle">
-<img src="assets/bleary-64.png" width="44" alt="bleary">
-<img src="assets/weep-64.png" width="44" alt="weep">
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/tearminal-dark-64.png"><img src="assets/tearminal-64.png" width="44" alt="tearminal"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/puddle-dark-64.png"><img src="assets/puddle-64.png" width="44" alt="puddle"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/bleary-dark-64.png"><img src="assets/bleary-64.png" width="44" alt="bleary"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/weep-dark-64.png"><img src="assets/weep-64.png" width="44" alt="weep"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/sniffle-dark-64.png"><img src="assets/sniffle-64.png" width="44" alt="sniffle"></picture>
 </p>
 
 ## what it is
@@ -46,6 +47,7 @@ or turn the extras off and just use the window manager with your own stuff
 | tearminal | terminal |
 | sob | shell |
 | weep | browser |
+| sniffle | plugin store |
 | crywm-setup | settings and the first run wizard |
 
 ## install
@@ -102,7 +104,7 @@ the config lives in `~/.config/crywm/config` if you like editing files
 ## plugin store
 
 themes wallpapers presets bar modules scripts and launcher add ons made by other people
-open it in settings under plugin store
+open sniffle from the launcher
 the ones that run code are marked and ask before installing so you can read them first
 
 want to add yours read [store/CONTRIBUTING.md](store/CONTRIBUTING.md)

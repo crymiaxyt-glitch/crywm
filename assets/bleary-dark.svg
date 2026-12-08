@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<g transform="translate(128 127) scale(1.2) translate(-128 -127)">
+  <!-- the crywm tear, with a sleepy, half-closed eye cut out of it -->
+  <defs>
+    <clipPath id="lower"><rect x="0" y="152" width="256" height="104"/></clipPath>
+    <mask id="m">
+      <rect width="256" height="256" fill="#fff"/>
+      <!-- the open part of the eye: an almond below the heavy lid -->
+      <path fill="#000" clip-path="url(#lower)" d="M74 160 Q128 112 182 160 Q128 208 74 160 Z"/>
+      <!-- the iris peeking out under the lid -->
+      <circle cx="128" cy="158" r="21" fill="#fff" clip-path="url(#lower)"/>
+      <circle cx="136" cy="164" r="5" fill="#000"/>
+    </mask>
+  </defs>
+  <path d="M128 28 C 150 62 196 112 196 158 A 68 68 0 0 1 60 158 C 60 112 106 62 128 28 Z" fill="#18181c" mask="url(#m)"/>
+</g>
+</svg>

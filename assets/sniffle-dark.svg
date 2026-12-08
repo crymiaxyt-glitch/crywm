@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<g transform="translate(128 127) scale(1.2) translate(-128 -127)">
+  <!-- the crywm tear, with a puzzle piece (a plugin) cut out of it -->
+  <defs><mask id="m">
+    <rect width="256" height="256" fill="#fff"/>
+    <g fill="#000">
+      <rect x="92" y="130" width="72" height="66" rx="8"/>
+      <!-- knobs sticking out top and right -->
+      <circle cx="128" cy="128" r="13"/>
+      <circle cx="164" cy="163" r="13"/>
+    </g>
+    <!-- the hole on the left side -->
+    <circle cx="92" cy="163" r="12" fill="#fff"/>
+  </mask></defs>
+  <path d="M128 28 C 150 62 196 112 196 158 A 68 68 0 0 1 60 158 C 60 112 106 62 128 28 Z" fill="#18181c" mask="url(#m)"/>
+</g>
+</svg>
