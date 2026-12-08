@@ -18,6 +18,7 @@ install -Dm644 assets/crywm.svg "$PREFIX/share/icons/hicolor/scalable/apps/crywm
 install -Dm644 assets/tearminal.svg "$PREFIX/share/icons/hicolor/scalable/apps/tearminal.svg"
 for a in puddle bleary; do install -Dm644 assets/$a.svg "$PREFIX/share/icons/hicolor/scalable/apps/$a.svg"; done
 install -Dm644 extra/crywm-setup.desktop "$PREFIX/share/applications/crywm-setup.desktop"
+install -Dm644 extra/crywm-store.desktop "$PREFIX/share/applications/crywm-store.desktop"
 install -Dm644 extra/puddle.desktop "$PREFIX/share/applications/puddle.desktop"
 install -Dm644 extra/bleary.desktop "$PREFIX/share/applications/bleary.desktop"
 

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Plugin Store
+Comment=Themes, wallpapers, presets, bar modules, scripts and launcher add-ons for crywm
+Exec=crywm-setup --page store
+Icon=crywm
+Type=Application
+Categories=Settings;DesktopSettings;
+Keywords=crywm;plugins;store;themes;wallpapers;addons;extensions;
