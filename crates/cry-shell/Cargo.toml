@@ -12,6 +12,7 @@ egui_glow = "0.38"
 glow = "0.17"
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-egl = "0.32"
 khronos-egl = { version = "6", features = ["dynamic"] }

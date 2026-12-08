@@ -4,6 +4,7 @@
 mod block;
 mod draw;
 mod engine;
+mod paste;
 mod icons;
 mod keys;
 mod mem;

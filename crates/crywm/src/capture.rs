@@ -58,8 +58,14 @@ pub fn clip_from(mime: &str, path: &str, text: String) -> Result<Clip, String> {
     let (mimes, bytes) = if !path.is_empty() {
         let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
         (vec![mime.to_string()], bytes)
-    } else if mime.starts_with("text/") || mime.is_empty() {
+    } else if mime.is_empty() || TEXT_MIMES.contains(&mime) {
         (TEXT_MIMES.iter().map(|s| s.to_string()).collect(), text.into_bytes())
+    } else if mime.starts_with("text/") {
+        // text/uri-list (copied files), text/html…: its own type first so apps
+        // know what it is, plain text after for everything else
+        let mut m = vec![mime.to_string()];
+        m.extend(TEXT_MIMES.iter().map(|s| s.to_string()));
+        (m, text.into_bytes())
     } else {
         (vec![mime.to_string()], text.into_bytes())
     };
@@ -391,5 +397,17 @@ impl CryState {
         if let crate::state::Backend::Udev(u) = &mut self.backend {
             crate::udev::set_gains(u, [1.0; 3]);
         }
+    }
+}
+
+#[cfg(test)]
+mod clip_tests {
+    #[test]
+    fn copied_files_keep_their_type() {
+        let super::Clip::Data(d) = super::clip_from("text/uri-list", "", "file:///a\r\n".into()).unwrap() else { panic!() };
+        assert_eq!(d.mimes[0], "text/uri-list");
+        assert!(d.mimes.iter().any(|m| m == "text/plain"));
+        let super::Clip::Data(d) = super::clip_from("", "", "hi".into()).unwrap() else { panic!() };
+        assert_eq!(d.mimes[0], "text/plain;charset=utf-8");
     }
 }

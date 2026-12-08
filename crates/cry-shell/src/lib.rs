@@ -8,6 +8,7 @@
 pub mod icons;
 pub mod style;
 pub mod desktop;
+pub mod clip;
 
 use std::{
     ffi::c_void,

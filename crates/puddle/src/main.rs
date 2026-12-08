@@ -6,6 +6,8 @@
 //! F2 rename · Delete trash · Shift+Delete delete for good · Ctrl+Z undo trash
 //! Ctrl+C / Ctrl+X / Ctrl+V copy, cut, paste · Ctrl+A select all
 //! Ctrl+H hidden files · Ctrl+L type a path · Ctrl+F search · Ctrl+1 / Ctrl+2 grid / list
+//! puddle --pick [--multiple] [--folder] [--save NAME] [--title T] [--accept png,image/*] [DIR]
+//!   file picker for other apps: prints the chosen paths, one per line (exit 1 = cancelled)
 //! Ctrl+T new tab · Ctrl+W close tab · Ctrl+Tab next tab · F3 preview panel
 //! in a git folder: coloured changes, right-click for stage / commit / pull / push
 //! Ctrl+Shift+N new folder · F5 refresh · drag files onto a folder to move them (hold Ctrl to copy)
@@ -71,6 +73,56 @@ enum Dialog {
     /// repository url
     Clone(String),
     ConfirmDiscard(Vec<PathBuf>),
+}
+
+/// puddle as a file picker for another app (`--pick`)
+#[derive(Clone, Default)]
+struct Pick {
+    multiple: bool,
+    folder: bool,
+    /// save mode: the file name being typed
+    save: Option<String>,
+    title: String,
+    /// extensions ("png") and mime groups ("image/*"); empty = everything
+    accept: Vec<String>,
+}
+
+impl Pick {
+    fn parse(args: &[String]) -> Option<(Pick, Option<String>)> {
+        if !args.iter().any(|a| a == "--pick") {
+            return None;
+        }
+        let mut p = Pick::default();
+        let mut start = None;
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--pick" => {}
+                "--multiple" => p.multiple = true,
+                "--folder" => p.folder = true,
+                "--save" => p.save = Some(it.next().cloned().unwrap_or_default()),
+                "--title" => p.title = it.next().cloned().unwrap_or_default(),
+                "--accept" => p.accept = it.next().map(|l| l.split(',').map(|x| x.trim().trim_start_matches('.').to_lowercase()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
+                other => start = Some(other.to_string()),
+            }
+        }
+        if p.title.is_empty() {
+            p.title = if p.save.is_some() { "Save as" } else if p.folder { "Choose a folder" } else if p.multiple { "Choose files" } else { "Choose a file" }.into();
+        }
+        Some((p, start))
+    }
+
+    fn accepts(&self, e: &Entry) -> bool {
+        if e.is_dir || self.accept.is_empty() {
+            return true;
+        }
+        let ext = e.path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+        self.accept.iter().any(|a| match a.split_once('/') {
+            Some((group, "*")) => matches!((group, e.kind), ("image", Kind::Image) | ("video", Kind::Video) | ("audio", Kind::Audio) | ("text", Kind::Text | Kind::Code)),
+            Some((_, sub)) => ext == sub || (sub == "jpeg" && ext == "jpg"),
+            None => ext == *a,
+        })
+    }
 }
 
 /// a background tab: where it is and its history
@@ -168,6 +220,7 @@ struct Files {
     preview_text: Option<(PathBuf, Option<String>)>,
     started: Instant,
     test_step: i32,
+    pick: Option<Pick>,
 }
 
 fn home() -> PathBuf {
@@ -514,6 +567,7 @@ impl Files {
             preview_text: None,
             started: Instant::now(),
             test_step: -1,
+            pick: None,
         };
         f.reload();
         f
@@ -850,7 +904,7 @@ impl Files {
         let mut idx: Vec<usize> = (0..self.entries.len())
             .filter(|&i| {
                 let e = &self.entries[i];
-                (self.hidden || !e.hidden || searching) && (f.is_empty() || searching || e.name.to_lowercase().contains(&f))
+                (self.hidden || !e.hidden || searching) && (f.is_empty() || searching || e.name.to_lowercase().contains(&f)) && self.pick.as_ref().is_none_or(|p| p.accepts(e) && !(p.folder && !e.is_dir))
             })
             .collect();
         let (by, asc) = self.sort;
@@ -882,7 +936,32 @@ impl Files {
         self.shown.get(row).map(|&i| &self.entries[i])
     }
 
+    /// picker: hand the paths back and quit
+    fn choose(&mut self, paths: Vec<PathBuf>) {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        for p in &paths {
+            let _ = writeln!(out, "{}", p.display());
+        }
+        let _ = out.flush();
+        std::process::exit(0);
+    }
+
     fn open(&mut self, e: &Entry) {
+        if let Some(p) = self.pick.clone() {
+            if !e.is_dir {
+                match p.save {
+                    Some(_) => {
+                        if let Some(pk) = self.pick.as_mut() {
+                            pk.save = Some(e.name.clone());
+                        }
+                    }
+                    None if !p.folder => self.choose(vec![e.path.clone()]),
+                    None => {}
+                }
+                return;
+            }
+        }
         if e.is_dir {
             if self.loc == Loc::Trash {
                 return;
@@ -1104,6 +1183,19 @@ impl Files {
                     ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("filter")));
                 }
                 Key::ArrowDown if typing => ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("filter"))),
+                Key::Enter if self.pick.is_some() => {
+                    let s: Vec<Entry> = self.shown.iter().map(|&i| self.entries[i].clone()).filter(|e| self.sel.contains(&e.path)).collect();
+                    let files: Vec<PathBuf> = s.iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
+                    if s.len() == 1 && s[0].is_dir && !self.pick.as_ref().unwrap().folder {
+                        self.open(&s[0]);
+                    } else if self.pick.as_ref().unwrap().save.is_some() {
+                        self.pick_confirm();
+                    } else if !files.is_empty() {
+                        self.choose(files);
+                    } else {
+                        self.pick_confirm();
+                    }
+                }
                 Key::Enter => {
                     let s: Vec<Entry> = self.shown.iter().map(|&i| self.entries[i].clone()).filter(|e| self.sel.contains(&e.path)).collect();
                     if s.len() == 1 {
@@ -2029,6 +2121,78 @@ impl Files {
         }
     }
 
+    /// what the picker's main button would return now
+    fn pick_result(&self) -> Option<Vec<PathBuf>> {
+        let p = self.pick.as_ref()?;
+        let dir = self.loc.dir()?.to_path_buf();
+        if let Some(name) = &p.save {
+            let n = name.trim();
+            return (!n.is_empty() && !n.contains('/')).then(|| vec![dir.join(n)]);
+        }
+        let sel: Vec<&Entry> = self.shown.iter().map(|&i| &self.entries[i]).filter(|e| self.sel.contains(&e.path)).collect();
+        if p.folder {
+            return Some(vec![match sel.as_slice() {
+                [one] if one.is_dir => one.path.clone(),
+                _ => dir,
+            }]);
+        }
+        let files: Vec<PathBuf> = sel.iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
+        if files.is_empty() || (!p.multiple && files.len() > 1) {
+            None
+        } else {
+            Some(files)
+        }
+    }
+
+    fn pick_confirm(&mut self) {
+        if let Some(r) = self.pick_result() {
+            self.choose(r);
+        }
+    }
+
+    fn pick_bar(&mut self, ui: &mut egui::Ui) {
+        let t = theme();
+        let Some(p) = self.pick.clone() else { return };
+        let result = self.pick_result();
+        ui.horizontal_centered(|ui| {
+            ui.label(RichText::new(&p.title).size(14.0).strong().color(t.fg));
+            if !p.accept.is_empty() {
+                ui.label(RichText::new(format!("  {}", p.accept.join(", "))).size(12.0).color(t.dim));
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let exists = p.save.is_some() && result.as_ref().is_some_and(|r| r[0].exists());
+                let verb = match (&p.save, p.folder) {
+                    (Some(_), _) if exists => "Replace",
+                    (Some(_), _) => "Save",
+                    (None, true) => "Choose this folder",
+                    _ => "Open",
+                };
+                let fill = if exists { Color32::from_rgb(220, 60, 75) } else { t.accent };
+                if ui.add_enabled(result.is_some(), egui::Button::new(RichText::new(verb).color(Color32::WHITE)).fill(fill).min_size(vec2(100.0, 32.0)).corner_radius(16)).clicked() {
+                    self.pick_confirm();
+                }
+                if ui.add(egui::Button::new("Cancel").min_size(vec2(84.0, 32.0)).corner_radius(16)).clicked() {
+                    std::process::exit(1);
+                }
+                if let Some(name) = p.save {
+                    let mut n = name;
+                    let r = ui.add(egui::TextEdit::singleline(&mut n).desired_width(260.0).hint_text("file name"));
+                    if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("pick-name-init")).is_none()) {
+                        r.request_focus();
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("pick-name-init"), true));
+                    }
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        self.pick_confirm();
+                    }
+                    if let Some(pk) = self.pick.as_mut() {
+                        pk.save = Some(n);
+                    }
+                    ui.label(RichText::new("name").color(t.dim));
+                }
+            });
+        });
+    }
+
     fn statusbar(&mut self, ui: &mut egui::Ui) {
         let t = theme();
         ui.horizontal_centered(|ui| {
@@ -2445,6 +2609,9 @@ impl eframe::App for Files {
         self.drop_on = None;
         let t = theme();
         egui::Panel::top("toolbar").frame(egui::Frame::NONE.fill(Color32::from_rgb(17, 17, 21)).inner_margin(Margin { left: 10, right: 12, top: 10, bottom: 10 })).show(ui, |ui| self.toolbar(ui));
+        if self.pick.is_some() {
+            egui::Panel::bottom("pick").exact_size(56.0).frame(egui::Frame::NONE.fill(Color32::from_rgb(20, 20, 25)).inner_margin(Margin::symmetric(16, 0))).show(ui, |ui| self.pick_bar(ui));
+        }
         egui::Panel::bottom("status").exact_size(30.0).frame(egui::Frame::NONE.fill(Color32::from_rgb(17, 17, 21)).inner_margin(Margin::symmetric(16, 0))).show(ui, |ui| self.statusbar(ui));
         // small windows (a tiled half screen) drop the sidebar
         let wide = ctx.content_rect().width() >= 760.0;
@@ -2522,13 +2689,17 @@ impl eframe::App for Files {
 }
 
 fn main() -> eframe::Result {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let pick = Pick::parse(&args);
+    if let Some((_, start)) = &pick {
+        args = start.iter().cloned().collect();
+    }
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{}", include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.trim_start_matches("//!").strip_prefix(' ').unwrap_or("")).collect::<Vec<_>>().join("\n"));
         return Ok(());
     }
     // opening a file shows its folder with the file selected
-    let pick = args.first().map(PathBuf::from).filter(|p| p.is_file()).and_then(|p| std::path::absolute(p).ok());
+    let select = args.first().map(PathBuf::from).filter(|p| p.is_file()).and_then(|p| std::path::absolute(p).ok());
     let start = args
         .first()
         .map(|a| {
@@ -2547,21 +2718,32 @@ fn main() -> eframe::Result {
         let i = i.to_rgba8();
         egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
     });
-    let mut vp = egui::ViewportBuilder::default().with_title("puddle").with_app_id("puddle").with_inner_size([1080.0, 700.0]).with_min_inner_size([360.0, 300.0]);
+    let picking = pick.is_some();
+    let title = pick.as_ref().map(|(p, _)| p.title.clone()).unwrap_or_else(|| "puddle".into());
+    let mut vp = egui::ViewportBuilder::default().with_title(title).with_app_id("puddle").with_inner_size(if picking { [960.0, 620.0] } else { [1080.0, 700.0] }).with_min_inner_size([360.0, 300.0]);
     if let Some(i) = icon {
         vp = vp.with_icon(i);
     }
     let opts = eframe::NativeOptions { viewport: vp, ..Default::default() };
     eframe::run_native("puddle", opts, Box::new(move |cc| {
         let mut f = Files::new(cc, start);
-        if let Some(p) = pick {
+        if let Some(p) = select {
             f.sel.insert(p);
+        }
+        if let Some((p, _)) = pick {
+            f.pick = Some(p);
+            f.dirty = true;
         }
         if std::env::var_os("PUDDLE_TEST_TAB").is_some() {
             f.new_tab();
         }
         Ok(Box::new(f))
-    }))
+    }))?;
+    // the picker window was closed without choosing
+    if picking {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

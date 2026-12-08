@@ -74,6 +74,8 @@ pub enum Ev {
     /// text to put on the Wayland clipboard
     Copy(String),
     Dialog(Dialog),
+    /// a page wants files (an <input type=file>, a save dialog)
+    Files(FileAsk),
     Menu(Menu),
     Download { id: u32, name: String, path: String, percent: i32, done: bool, failed: bool },
     /// a favicon Chromium downloaded for a page
@@ -86,6 +88,27 @@ pub struct Dialog {
     pub text: String,
     pub input: String,
     pub cb: JsdialogCallback,
+}
+
+pub struct FileAsk {
+    pub multiple: bool,
+    pub folder: bool,
+    pub save: bool,
+    pub title: String,
+    pub default: String,
+    /// "image/*", ".png"…
+    pub accept: Vec<String>,
+    pub cb: FileDialogCallback,
+}
+
+fn list(l: Option<&mut CefStringList>) -> Vec<String> {
+    match l {
+        Some(l) => {
+            let raw: *mut cef::sys::_cef_string_list_t = l.into();
+            CefStringList::from(raw).into_iter().collect()
+        }
+        None => vec![],
+    }
 }
 
 pub struct Menu {
@@ -435,6 +458,31 @@ wrap_jsdialog_handler! {
     }
 }
 
+// ───────────── file pickers (puddle does them) ─────────────
+
+wrap_dialog_handler! {
+    pub struct Pickers {}
+    impl DialogHandler {
+        fn on_file_dialog(&self, _b: Option<&mut Browser>, mode: FileDialogMode, title: Option<&CefString>, default_file_path: Option<&CefString>, accept_filters: Option<&mut CefStringList>, accept_extensions: Option<&mut CefStringList>, _accept_descriptions: Option<&mut CefStringList>, callback: Option<&mut FileDialogCallback>) -> ::std::os::raw::c_int {
+            let Some(cb) = callback else { return 0 };
+            let mut accept = list(accept_filters);
+            accept.extend(list(accept_extensions));
+            accept.sort();
+            accept.dedup();
+            push(Ev::Files(FileAsk {
+                multiple: mode == FileDialogMode::OPEN_MULTIPLE,
+                folder: mode == FileDialogMode::OPEN_FOLDER,
+                save: mode == FileDialogMode::SAVE,
+                title: s(title),
+                default: s(default_file_path),
+                accept,
+                cb: cb.clone(),
+            }));
+            1
+        }
+    }
+}
+
 // ───────────── right-click menu (drawn by us) ─────────────
 
 wrap_context_menu_handler! {
@@ -480,6 +528,7 @@ wrap_client! {
         downloads: DownloadHandler,
         dialogs: JsdialogHandler,
         menus: ContextMenuHandler,
+        pickers: DialogHandler,
     }
     impl Client {
         fn render_handler(&self) -> Option<RenderHandler> { Some(self.render.clone()) }
@@ -490,6 +539,7 @@ wrap_client! {
         fn download_handler(&self) -> Option<DownloadHandler> { Some(self.downloads.clone()) }
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> { Some(self.dialogs.clone()) }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(self.menus.clone()) }
+        fn dialog_handler(&self) -> Option<DialogHandler> { Some(self.pickers.clone()) }
     }
 }
 
@@ -529,6 +579,7 @@ pub fn create_in(st: &Shared, url: &str, private: bool) -> Option<Browser> {
         Downloads::new(),
         Dialogs::new(),
         Menus::new(st.clone()),
+        Pickers::new(),
     );
     let mut rc = if private { crate::privacy::private_context() } else { None };
     browser_host_create_browser_sync(Some(&wi), Some(&mut client), Some(&url.into()), Some(&bs), None, rc.as_mut())

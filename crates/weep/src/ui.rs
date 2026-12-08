@@ -225,6 +225,16 @@ pub struct Weep {
     pop: Pop,
     closed: Vec<String>,
     copy_asked: Option<Instant>,
+    /// file pickers open in puddle, waiting for an answer
+    pickers: std::collections::HashMap<u64, FileDialogCallback>,
+    pick_n: u64,
+    pick_tx: std::sync::mpsc::Sender<(u64, Option<Vec<String>>)>,
+    pick_rx: std::sync::mpsc::Receiver<(u64, Option<Vec<String>>)>,
+    /// clipboard reads in flight (Ctrl+V)
+    paste_tx: std::sync::mpsc::Sender<crate::paste::Got>,
+    paste_rx: std::sync::mpsc::Receiver<crate::paste::Got>,
+    /// the system clipboard can't be read: fall back to egui's text paste
+    paste_text_only: bool,
     find: Option<String>,
     window_fullscreen: bool,
     last_session: String,
@@ -270,6 +280,8 @@ impl Weep {
         });
         let cfg = settings::get();
         block::set_enabled(cfg.block_ads);
+        let (pick_tx, pick_rx) = std::sync::mpsc::channel();
+        let (paste_tx, paste_rx) = std::sync::mpsc::channel();
         let mut w = Weep {
             tabs: vec![],
             cur: 0,
@@ -289,6 +301,13 @@ impl Weep {
             pop: Pop::None,
             closed: vec![],
             copy_asked: None,
+            pickers: Default::default(),
+            pick_n: 0,
+            pick_tx,
+            pick_rx,
+            paste_tx,
+            paste_rx,
+            paste_text_only: false,
             find: None,
             window_fullscreen: false,
             last_session: String::new(),
@@ -571,12 +590,7 @@ impl Weep {
             }
             Act::CopySelection => self.copy_selection(false),
             Act::Cut => self.copy_selection(true),
-            Act::Paste => {
-                // asks egui for the clipboard; arrives as Event::Paste
-                if let Some(c) = engine::CTX.get() {
-                    c.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                }
-            }
+            Act::Paste => self.start_paste(),
             Act::SelectAll => {
                 if let Some(f) = frame {
                     f.select_all();
@@ -681,9 +695,68 @@ impl Weep {
         }
     }
 
+    /// Ctrl+V: read the clipboard off the UI thread (files, pictures, text)
+    fn start_paste(&mut self) {
+        if self.paste_text_only {
+            if let Some(c) = engine::CTX.get() {
+                c.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            }
+            return;
+        }
+        let tx = self.paste_tx.clone();
+        let ctx = engine::CTX.get().cloned();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::paste::read());
+            if let Some(c) = ctx {
+                c.request_repaint();
+            }
+        });
+    }
+
+    fn finish_pastes(&mut self) {
+        while let Ok(got) = self.paste_rx.try_recv() {
+            use crate::paste::Got;
+            let t = &self.tabs[self.cur];
+            match got {
+                Got::Text(text) => {
+                    if let Some(f) = t.browser.as_ref().and_then(|b| b.focused_frame().or_else(|| b.main_frame())) {
+                        f.execute_java_script(Some(&crate::paste::js_text(&text).as_str().into()), Some(&"weep://paste".into()), 0);
+                    }
+                }
+                Got::Files(files) => {
+                    let n = files.len();
+                    if let Some(f) = t.browser.as_ref().and_then(|b| b.focused_frame().or_else(|| b.main_frame())) {
+                        f.execute_java_script(Some(&crate::paste::js(&files).as_str().into()), Some(&"weep://paste".into()), 0);
+                    }
+                    self.toast(if n == 1 { format!("pasted {}", files[0].0) } else { format!("pasted {n} files") });
+                }
+                Got::TooBig => self.toast("that's too big to paste (64 MB max)"),
+                Got::Nothing => {}
+                Got::Unsupported => {
+                    self.paste_text_only = true;
+                    self.start_paste();
+                }
+            }
+        }
+        while let Ok((id, r)) = self.pick_rx.try_recv() {
+            let Some(cb) = self.pickers.remove(&id) else { continue };
+            match r {
+                Some(paths) => {
+                    let mut l = CefStringList::new();
+                    for p in &paths {
+                        l.append(p);
+                    }
+                    cb.cont(Some(&mut l));
+                }
+                None => cb.cancel(),
+            }
+        }
+    }
+
     // ───────────── engine events ─────────────
 
     fn drain(&mut self, ctx: &egui::Context) {
+        self.finish_pastes();
         let evs: Vec<Ev> = engine::EVENTS.with(|q| q.borrow_mut().drain(..).collect());
         for e in evs {
             match e {
@@ -711,6 +784,13 @@ impl Weep {
                     if let Some(old) = self.dialog.replace(d) {
                         old.cb.cont(0, None);
                     }
+                }
+                Ev::Files(a) => {
+                    self.pick_n += 1;
+                    let id = self.pick_n;
+                    self.pickers.insert(id, a.cb);
+                    let ask = crate::paste::Ask { multiple: a.multiple, folder: a.folder, save: a.save, title: a.title, default: a.default, accept: a.accept };
+                    crate::paste::pick(id, ask, self.pick_tx.clone(), ctx.clone());
                 }
                 Ev::Menu(m) => self.open_menu(m),
                 Ev::Download { id, name, path, percent, done, failed } => match self.downloads.iter_mut().find(|d| d.id == id) {
@@ -1154,6 +1234,34 @@ fn separator(ui: &mut egui::Ui) {
 // ───────────── the frame ─────────────
 
 impl eframe::App for Weep {
+    /// test hooks: WEEP_TEST_CLICK="x,y" clicks there 4 s in,
+    /// WEEP_TEST_PASTE=1 pastes 5 s in
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        static STEP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+        let el = START.get_or_init(Instant::now).elapsed().as_secs_f32();
+        if let Ok(spec) = std::env::var("WEEP_TEST_CLICK") {
+            let st = STEP.load(std::sync::atomic::Ordering::Relaxed);
+            if el > 4.0 && st < 3 {
+                STEP.store(st + 1, std::sync::atomic::Ordering::Relaxed);
+                let mut it = spec.split(',').filter_map(|v| v.parse::<f32>().ok());
+                let pos = pos2(it.next().unwrap_or(0.0), it.next().unwrap_or(0.0));
+                raw.events.push(egui::Event::PointerMoved(pos));
+                if st >= 1 {
+                    raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: st == 1, modifiers: Default::default() });
+                }
+            }
+            ctx.request_repaint();
+        }
+        if std::env::var_os("WEEP_TEST_PASTE").is_some() {
+            static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if el > 5.0 && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                self.start_paste();
+            }
+            ctx.request_repaint();
+        }
+    }
+
     fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] {
         [BG.r() as f32 / 255.0, BG.g() as f32 / 255.0, BG.b() as f32 / 255.0, 1.0]
     }
@@ -1890,11 +1998,15 @@ impl Weep {
         if !self.page_focus || self.editing || self.dialog.is_some() || self.find.as_ref().is_some_and(|_| ctx.memory(|m| m.has_focus(Id::new("find")))) {
             return;
         }
+        let mut paste_now = false;
         for ev in &events {
             match ev {
                 egui::Event::Key { key, pressed, modifiers, .. } => {
                     // the clipboard keys are handled by Copy/Cut/Paste below
                     if modifiers.ctrl && matches!(key, Key::C | Key::X | Key::V) {
+                        if *pressed && *key == Key::V && !self.paste_text_only {
+                            paste_now = true;
+                        }
                         continue;
                     }
                     let Some(vk) = keys::vk(*key) else { continue };
@@ -1913,11 +2025,14 @@ impl Weep {
                 }
                 egui::Event::Copy => self.copy_selection(false),
                 egui::Event::Cut => self.copy_selection(true),
-                egui::Event::Paste(text) => {
+                egui::Event::Paste(text) if self.paste_text_only => {
                     host.ime_commit_text(Some(&text.as_str().into()), None, 0);
                 }
                 _ => {}
             }
+        }
+        if paste_now {
+            self.start_paste();
         }
     }
 
