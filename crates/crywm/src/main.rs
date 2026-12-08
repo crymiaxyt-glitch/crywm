@@ -1,6 +1,7 @@
 //! crywm — a fast, beautiful tiling Wayland compositor.
 
 mod capture;
+mod gesture;
 mod screencopy;
 mod components;
 mod config;

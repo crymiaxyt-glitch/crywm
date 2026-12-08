@@ -987,6 +987,15 @@ impl Setup {
         row(ui, "cursor size", |ui| {
             ui.add(egui::Slider::new(&mut i.cursor_size, 16..=64).suffix(" px"));
         });
+        row(ui, "swipe workspaces", |ui| {
+            ui.checkbox(&mut i.swipe_workspaces, "");
+            if i.swipe_workspaces {
+                for n in [3u32, 4] {
+                    ui.selectable_value(&mut i.swipe_fingers, n, format!("{n} fingers"));
+                }
+                ui.checkbox(&mut i.swipe_invert, "reverse");
+            }
+        });
     }
 
     fn page_binds(&mut self, ui: &mut egui::Ui) {

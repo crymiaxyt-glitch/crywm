@@ -2,7 +2,8 @@
 
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent, KeyState,
+        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, GestureBeginEvent, GestureEndEvent,
+        GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, InputBackend, InputEvent, KeyState,
         KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
     desktop::Window,
@@ -228,6 +229,66 @@ impl CryState {
                 let p = self.seat.get_pointer().unwrap();
                 p.axis(self, frame);
                 p.frame(self);
+            }
+            InputEvent::GestureSwipeBegin { event } => {
+                let ours = self.cfg.input.swipe_workspaces
+                    && event.fingers() == self.cfg.input.swipe_fingers
+                    && self.locked.is_none();
+                if ours {
+                    self.swipe = Some(crate::gesture::Swipe::default());
+                } else {
+                    let p = self.seat.get_pointer().unwrap();
+                    let serial = SERIAL_COUNTER.next_serial();
+                    p.gesture_swipe_begin(self, &GestureSwipeBeginEvent { serial, time: event.time_msec(), fingers: event.fingers() });
+                }
+            }
+            InputEvent::GestureSwipeUpdate { event } => {
+                if let Some(s) = &mut self.swipe {
+                    s.update(event.delta_x(), event.delta_y());
+                } else {
+                    let p = self.seat.get_pointer().unwrap();
+                    p.gesture_swipe_update(self, &GestureSwipeUpdateEvent { time: event.time_msec(), delta: event.delta() });
+                }
+            }
+            InputEvent::GestureSwipeEnd { event } => {
+                if let Some(s) = self.swipe.take() {
+                    let step = s.finish(event.cancelled(), self.cfg.input.swipe_invert);
+                    let cur = self.workspaces.get(self.active_ws()).map(|w| w.num).unwrap_or(0);
+                    if let Some(n) = crate::gesture::target(cur, step, 9) {
+                        self.switch_workspace(n);
+                    }
+                } else {
+                    let p = self.seat.get_pointer().unwrap();
+                    let serial = SERIAL_COUNTER.next_serial();
+                    p.gesture_swipe_end(self, &GestureSwipeEndEvent { serial, time: event.time_msec(), cancelled: event.cancelled() });
+                }
+            }
+            InputEvent::GesturePinchBegin { event } => {
+                let p = self.seat.get_pointer().unwrap();
+                let serial = SERIAL_COUNTER.next_serial();
+                p.gesture_pinch_begin(self, &GesturePinchBeginEvent { serial, time: event.time_msec(), fingers: event.fingers() });
+            }
+            InputEvent::GesturePinchUpdate { event } => {
+                let p = self.seat.get_pointer().unwrap();
+                p.gesture_pinch_update(
+                    self,
+                    &GesturePinchUpdateEvent { time: event.time_msec(), delta: event.delta(), scale: event.scale(), rotation: event.rotation() },
+                );
+            }
+            InputEvent::GesturePinchEnd { event } => {
+                let p = self.seat.get_pointer().unwrap();
+                let serial = SERIAL_COUNTER.next_serial();
+                p.gesture_pinch_end(self, &GesturePinchEndEvent { serial, time: event.time_msec(), cancelled: event.cancelled() });
+            }
+            InputEvent::GestureHoldBegin { event } => {
+                let p = self.seat.get_pointer().unwrap();
+                let serial = SERIAL_COUNTER.next_serial();
+                p.gesture_hold_begin(self, &GestureHoldBeginEvent { serial, time: event.time_msec(), fingers: event.fingers() });
+            }
+            InputEvent::GestureHoldEnd { event } => {
+                let p = self.seat.get_pointer().unwrap();
+                let serial = SERIAL_COUNTER.next_serial();
+                p.gesture_hold_end(self, &GestureHoldEndEvent { serial, time: event.time_msec(), cancelled: event.cancelled() });
             }
             _ => {}
         }

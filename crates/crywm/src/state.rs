@@ -161,6 +161,8 @@ pub struct CryState {
     pub last_input: Instant,
     /// monitors are off because of idle
     pub blanked: bool,
+    /// touchpad swipe in progress that we own (workspace switch)
+    pub swipe: Option<crate::gesture::Swipe>,
     /// Some = the session is locked (see lock.rs)
     pub locked: Option<crate::lock::Locked>,
     pub session_lock_state: smithay::wayland::session_lock::SessionLockManagerState,
@@ -396,6 +398,7 @@ impl CryState {
             last_activity: Instant::now(),
             last_input: Instant::now(),
             blanked: false,
+            swipe: None,
             dmabuf: None,
             seat,
             workspaces,

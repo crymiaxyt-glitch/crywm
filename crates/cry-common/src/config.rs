@@ -289,6 +289,11 @@ pub struct Input {
     /// -1.0 (slow) .. 1.0 (fast)
     pub pointer_accel: f64,
     pub scroll_speed: f64,
+    /// touchpad: swipe sideways with `swipe_fingers` fingers to switch workspace
+    pub swipe_workspaces: bool,
+    pub swipe_fingers: u32,
+    /// swipe left goes to the previous workspace instead of the next
+    pub swipe_invert: bool,
 }
 
 impl Default for General {
@@ -361,6 +366,9 @@ impl Default for Input {
             tap_to_click: true,
             pointer_accel: 0.0,
             scroll_speed: 1.0,
+            swipe_workspaces: true,
+            swipe_fingers: 3,
+            swipe_invert: false,
         }
     }
 }
