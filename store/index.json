@@ -1,6 +1,23 @@
 {
  "plugins": [
   {
+   "id": "auto-grid",
+   "name": "Auto grid",
+   "author": "crymiaxyt-glitch",
+   "description": "switches a workspace to grid at 5 or more windows and back to tile when it empties out",
+   "kind": "script",
+   "version": "1",
+   "files": [
+    "auto-grid.py"
+   ],
+   "run": {
+    "exec": "auto-grid.py",
+    "interval": 0,
+    "click": "",
+    "keyword": ""
+   }
+  },
+  {
    "id": "bubbly",
    "name": "Bubbly",
    "author": "crymiaxyt-glitch",
@@ -8,6 +25,23 @@
    "kind": "preset",
    "version": "1",
    "files": []
+  },
+  {
+   "id": "emoji",
+   "name": "Emoji",
+   "author": "crymiaxyt-glitch",
+   "description": "search emoji and copy them",
+   "kind": "launcher",
+   "version": "1",
+   "files": [
+    "emoji.py"
+   ],
+   "run": {
+    "exec": "emoji.py",
+    "interval": 0,
+    "click": "",
+    "keyword": "em"
+   }
   },
   {
    "id": "matcha",
@@ -55,6 +89,23 @@
     "bg": "#211a17",
     "bg2": "#120e0c",
     "accent2": "#ff7a90"
+   }
+  },
+  {
+   "id": "uptime",
+   "name": "Uptime",
+   "author": "crymiaxyt-glitch",
+   "description": "how long your computer has been on",
+   "kind": "bar-module",
+   "version": "1",
+   "files": [
+    "uptime.sh"
+   ],
+   "run": {
+    "exec": "uptime.sh",
+    "interval": 60,
+    "click": "",
+    "keyword": ""
    }
   },
   {

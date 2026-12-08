@@ -1,7 +1,8 @@
 //! The crywm plugin store. Plugins live in a GitHub repo (`store/` of crywm):
 //! anyone can submit one with a pull request, and nothing is listed until it's
-//! merged. A plugin is content only (a theme, wallpapers or a look preset):
-//! nothing in the store runs code.
+//! merged. Content plugins (theme, wallpapers, preset) can't run anything.
+//! Code plugins (bar-module, script, launcher) run a program from their folder;
+//! the store marks them and asks before installing.
 //!
 //! Layout on the server:  index.json, plugins/<id>/plugin.toml, plugins/<id>/<files>
 //! Installed:             ~/.local/share/crywm/plugins/<id>/  (wallpapers go to the
@@ -14,6 +15,11 @@ use std::{
 
 pub const DEFAULT_URL: &str = "https://raw.githubusercontent.com/crymiaxyt-glitch/crywm/main/store";
 pub const SUBMIT_URL: &str = "https://github.com/crymiaxyt-glitch/crywm/blob/main/store/CONTRIBUTING.md";
+/// where people can read a plugin before installing it
+pub fn source_url(id: &str) -> String {
+    format!("https://github.com/crymiaxyt-glitch/crywm/tree/main/store/plugins/{id}")
+}
+
 /// per file; wallpapers are the big ones
 const MAX_FILE: u64 = 12 * 1024 * 1024;
 
@@ -35,6 +41,31 @@ pub struct Entry {
     /// theme colours, so the store can preview them before installing
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeColors>,
+    /// code plugins: what runs
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Run>,
+}
+
+/// `[run]` in plugin.toml, for bar-module, script and launcher plugins.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Run {
+    /// a file in the plugin folder (made executable on install)
+    pub exec: String,
+    /// bar-module: seconds between runs (min 1)
+    #[serde(default)]
+    pub interval: u64,
+    /// bar-module: a command run when the module is clicked
+    #[serde(default)]
+    pub click: String,
+    /// launcher: typing "<keyword> something" asks the plugin
+    #[serde(default)]
+    pub keyword: String,
+}
+
+pub const KINDS: &[&str] = &["theme", "wallpapers", "preset", "bar-module", "script", "launcher"];
+
+pub fn runs_code(kind: &str) -> bool {
+    matches!(kind, "bar-module" | "script" | "launcher")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -54,6 +85,8 @@ struct Index {
 /// plugin.toml
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
+    /// optional: the folder name is the id
+    #[serde(default)]
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -68,20 +101,32 @@ pub struct Manifest {
     /// preset: settings for the `[look]` section (gaps, borders, corners...)
     #[serde(default)]
     pub look: Option<toml::Table>,
+    #[serde(default)]
+    pub run: Option<Run>,
+}
+
+impl Manifest {
+    pub fn dir(&self) -> PathBuf {
+        plugins_dir().join(&self.id)
+    }
+    /// the program a code plugin runs, inside its folder
+    pub fn exec_path(&self) -> Option<PathBuf> {
+        let r = self.run.as_ref()?;
+        valid_file(&r.exec, true).then(|| self.dir().join(&r.exec))
+    }
 }
 
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 48 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !id.starts_with('-')
 }
 
-/// a plain file name with a known extension: no folders, no "..", nothing hidden
-pub fn valid_file(f: &str) -> bool {
+/// a plain file name with a known extension: no folders, no "..", nothing hidden.
+/// Code plugins may also carry scripts and data files.
+pub fn valid_file(f: &str, code: bool) -> bool {
     let ext = f.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    !f.is_empty()
-        && f.len() <= 96
-        && !f.starts_with('.')
-        && f.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-        && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "md")
+    let ok_ext = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "svg" | "md" | "txt")
+        || (code && matches!(ext.as_str(), "sh" | "py" | "js" | "rb" | "pl" | "lua" | "json"));
+    !f.is_empty() && f.len() <= 96 && !f.starts_with('.') && f.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && ok_ext
 }
 
 pub fn valid_color(c: &str) -> bool {
@@ -92,11 +137,23 @@ pub fn check_entry(e: &Entry) -> Result<(), String> {
     if !valid_id(&e.id) {
         return Err(format!("bad id {:?} (lowercase letters, digits and -)", e.id));
     }
-    if !matches!(e.kind.as_str(), "theme" | "wallpapers" | "preset") {
+    if !KINDS.contains(&e.kind.as_str()) {
         return Err(format!("{}: unknown kind {:?}", e.id, e.kind));
     }
-    if let Some(f) = e.files.iter().find(|f| !valid_file(f)) {
+    let code = runs_code(&e.kind);
+    if let Some(f) = e.files.iter().find(|f| !valid_file(f, code)) {
         return Err(format!("{}: file {f:?} isn't allowed", e.id));
+    }
+    if code {
+        let r = e.run.as_ref().ok_or_else(|| format!("{}: needs a [run] table", e.id))?;
+        if !e.files.contains(&r.exec) {
+            return Err(format!("{}: exec {:?} isn't one of its files", e.id, r.exec));
+        }
+        if e.kind == "launcher" && (r.keyword.is_empty() || r.keyword.len() > 16 || !r.keyword.chars().all(|c| c.is_alphanumeric())) {
+            return Err(format!("{}: a launcher plugin needs a short keyword (letters and digits)", e.id));
+        }
+    } else if e.run.is_some() {
+        return Err(format!("{}: only bar-module, script and launcher plugins can run things", e.id));
     }
     if let Some(t) = &e.theme {
         for c in [&t.active, &t.inactive, &t.bg, &t.bg2, &t.accent2] {
@@ -182,7 +239,7 @@ fn install_in(d: &Dirs, url: &str, e: &Entry) -> Result<(), String> {
     let src = format!("{}/plugins/{}", base(url), e.id);
     let manifest = get(&format!("{src}/plugin.toml"))?;
     let m: Manifest = toml::from_str(&String::from_utf8_lossy(&manifest)).map_err(|err| format!("{}: plugin.toml: {err}", e.id))?;
-    if m.id != e.id || m.kind != e.kind {
+    if (!m.id.is_empty() && m.id != e.id) || m.kind != e.kind || m.run != e.run {
         return Err(format!("{}: plugin.toml doesn't match the index", e.id));
     }
     let dir = d.plugins.join(&e.id);
@@ -197,6 +254,10 @@ fn install_in(d: &Dirs, url: &str, e: &Entry) -> Result<(), String> {
     for f in &e.files {
         let bytes = get(&format!("{src}/{f}")).map_err(&fail)?;
         std::fs::write(tmp.join(f), bytes).map_err(|err| fail(err.to_string()))?;
+    }
+    if let Some(r) = &e.run {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(tmp.join(&r.exec), std::fs::Permissions::from_mode(0o755));
     }
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::rename(&tmp, &dir).map_err(|err| fail(err.to_string()))?;
@@ -223,8 +284,13 @@ fn remove_in(d: &Dirs, id: &str) -> Result<(), String> {
 }
 
 pub fn read_manifest(dir: &Path) -> Option<Manifest> {
-    let m: Manifest = toml::from_str(&std::fs::read_to_string(dir.join("plugin.toml")).ok()?).ok()?;
-    (valid_id(&m.id) && dir.file_name().is_some_and(|n| n == m.id.as_str())).then_some(m)
+    let mut m: Manifest = toml::from_str(&std::fs::read_to_string(dir.join("plugin.toml")).ok()?).ok()?;
+    let folder = dir.file_name()?.to_str()?.to_string();
+    if !m.id.is_empty() && m.id != folder {
+        return None;
+    }
+    m.id = folder;
+    valid_id(&m.id).then_some(m)
 }
 
 /// Installed plugins, by name.
@@ -284,7 +350,8 @@ pub fn apply(cfg: &mut crate::config::Config, m: &Manifest) -> Result<String, St
             cfg.look = look.try_into().map_err(|e: toml::de::Error| e.to_string())?;
             Ok(format!("{} ({n} settings)", m.name))
         }
-        _ => Ok(format!("{}: wallpapers are in your wallpaper folder; mod+w cycles them", m.name)),
+        "wallpapers" => Ok(format!("{}: wallpapers are in your wallpaper folder; mod+w cycles them", m.name)),
+        _ => Ok(format!("{} is on", m.name)),
     }
 }
 
@@ -296,8 +363,9 @@ mod tests {
     fn rules() {
         assert!(valid_id("rainy-night2"));
         assert!(!valid_id("../x") && !valid_id("Big") && !valid_id("") && !valid_id("-a"));
-        assert!(valid_file("dunes_01.jpg") && valid_file("README.md"));
-        assert!(!valid_file("../a.png") && !valid_file("a/b.png") && !valid_file(".x.png") && !valid_file("run.sh") && !valid_file("a.toml"));
+        assert!(valid_file("dunes_01.jpg", false) && valid_file("README.md", false));
+        assert!(!valid_file("../a.png", true) && !valid_file("a/b.png", true) && !valid_file(".x.png", true) && !valid_file("a.toml", true));
+        assert!(!valid_file("run.sh", false) && valid_file("run.sh", true));
         assert!(valid_color("#a1b2c3") && !valid_color("red") && !valid_color("#12345"));
     }
 
@@ -344,6 +412,7 @@ mod tests {
             version: String::new(),
             files: vec!["dunes.png".into()],
             theme: None,
+            run: None,
         };
         let broken = serde_json::json!({ "id": "x", "name": 5, "kind": "theme" });
         std::fs::write(srv.join("index.json"), serde_json::to_string(&serde_json::json!({ "plugins": [e, broken] })).unwrap()).unwrap();
@@ -364,6 +433,45 @@ mod tests {
         assert!(!d.plugins.join("other").exists());
         remove_in(&d, "dunes").unwrap();
         assert!(!d.plugins.join("dunes").exists() && !d.walls.join("plugin-dunes").exists());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn code_plugins() {
+        let tmp = std::env::temp_dir().join(format!("crystore-code-{}", std::process::id()));
+        let srv = tmp.join("srv");
+        let pd = srv.join("plugins/up");
+        std::fs::create_dir_all(&pd).unwrap();
+        // no id line: the folder is the id
+        std::fs::write(pd.join("plugin.toml"), "name = \"Up\"\nkind = \"bar-module\"\n[run]\nexec = \"up.sh\"\ninterval = 5\n").unwrap();
+        std::fs::write(pd.join("up.sh"), "#!/bin/sh\necho hi\n").unwrap();
+        let run = Run { exec: "up.sh".into(), interval: 5, ..Default::default() };
+        let mut e = Entry {
+            id: "up".into(),
+            name: "Up".into(),
+            author: String::new(),
+            description: String::new(),
+            kind: "bar-module".into(),
+            version: String::new(),
+            files: vec!["up.sh".into()],
+            theme: None,
+            run: Some(run.clone()),
+        };
+        let d = Dirs { plugins: tmp.join("plugins"), walls: tmp.join("walls") };
+        let url = format!("file://{}", srv.display());
+        install_in(&d, &url, &e).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(d.plugins.join("up/up.sh")).unwrap().permissions().mode();
+        assert!(mode & 0o111 != 0, "made executable");
+        let m = read_manifest(&d.plugins.join("up")).unwrap();
+        assert_eq!(m.id, "up");
+        // the index can't claim something else runs
+        e.run = Some(Run { exec: "other.sh".into(), ..run.clone() });
+        assert!(check_entry(&e).is_err());
+        // content plugins can't run things or carry scripts
+        e.kind = "theme".into();
+        e.run = None;
+        assert!(check_entry(&e).is_err());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

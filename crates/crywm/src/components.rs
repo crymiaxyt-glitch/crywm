@@ -33,6 +33,10 @@ pub struct Supervisor {
     pub display: Option<u32>,
     /// don't start anything yet (waiting for XWayland so they get DISPLAY)
     pub hold: bool,
+    /// script plugins from the store, by id
+    scripts: HashMap<String, Proc>,
+    script_crashes: HashMap<String, Vec<Instant>>,
+    scripts_given_up: Vec<String>,
 }
 
 /// `cry-<name>` next to the crywm binary, else from PATH.
@@ -97,6 +101,8 @@ impl Supervisor {
             }
         }
 
+        self.sync_scripts();
+
         // the "you haven't configured X yet" banner
         if let Some(h) = &mut self.hint {
             if let Ok(Some(_)) = h.try_wait() {
@@ -116,8 +122,64 @@ impl Supervisor {
         }
     }
 
+    /// Script plugins: run every installed one, restart crashes (give up after
+    /// 5 in a minute), stop the ones that were removed.
+    fn sync_scripts(&mut self) {
+        let want: HashMap<String, cry_common::store::Manifest> = cry_common::store::installed()
+            .into_iter()
+            .filter(|m| m.kind == "script" && !self.scripts_given_up.contains(&m.id))
+            .map(|m| (m.id.clone(), m))
+            .collect();
+        let ids: Vec<String> = self.scripts.keys().cloned().collect();
+        for id in ids {
+            let p = self.scripts.get_mut(&id).unwrap();
+            if !want.contains_key(&id) {
+                tracing::info!("plugin {id}: removed, stopping");
+                let _ = p.child.kill();
+                let _ = p.child.wait();
+                self.scripts.remove(&id);
+                continue;
+            }
+            if let Ok(Some(status)) = p.child.try_wait() {
+                tracing::warn!("plugin {id} exited ({status}), restarting");
+                self.scripts.remove(&id);
+                let c = self.script_crashes.entry(id.clone()).or_default();
+                c.retain(|t| t.elapsed() < Duration::from_secs(60));
+                c.push(Instant::now());
+                if c.len() >= 5 {
+                    tracing::error!("plugin {id} keeps exiting, giving up (reload with mod+shift+r to try again)");
+                    self.scripts_given_up.push(id);
+                }
+            }
+        }
+        for (id, m) in want {
+            if self.scripts.contains_key(&id) || self.scripts_given_up.contains(&id) {
+                continue;
+            }
+            let Some(exe) = m.exec_path() else { continue };
+            let mut cmd = Command::new(&exe);
+            cmd.current_dir(m.dir()).env("CRYWM_PLUGIN", &id);
+            match self.display {
+                Some(n) => cmd.env("DISPLAY", format!(":{n}")),
+                None => cmd.env_remove("DISPLAY"),
+            };
+            match cmd.spawn() {
+                Ok(child) => {
+                    tracing::info!("started plugin {id} (pid {})", child.id());
+                    self.scripts.insert(id, Proc { child, started: Instant::now() });
+                }
+                Err(e) => {
+                    tracing::error!("plugin {id}: {e}");
+                    self.scripts_given_up.push(id);
+                }
+            }
+        }
+    }
+
     /// Reload re-arms crashed components and the hint banner.
     pub fn reset(&mut self) {
+        self.scripts_given_up.clear();
+        self.script_crashes.clear();
         self.warned.clear();
         self.given_up.clear();
         self.crashes.clear();
@@ -126,6 +188,10 @@ impl Supervisor {
 
     pub fn stop_all(&mut self) {
         for (_, mut p) in self.running.drain() {
+            let _ = p.child.kill();
+            let _ = p.child.wait();
+        }
+        for (_, mut p) in self.scripts.drain() {
             let _ = p.child.kill();
             let _ = p.child.wait();
         }

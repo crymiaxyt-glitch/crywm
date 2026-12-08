@@ -1,5 +1,6 @@
 //! cry-bar — the crywm panel. Config: ~/.config/crywm/bar.toml (live reload).
 
+mod plugins;
 mod sound;
 mod tray;
 mod wifi;
@@ -65,6 +66,7 @@ struct Bar {
     sound_open: Arc<std::sync::atomic::AtomicBool>,
     sound: sound::Shared,
     sound_pressed: bool,
+    plugins: plugins::Shared,
 }
 
 struct TrayMenu {
@@ -129,6 +131,7 @@ impl Bar {
         let wifi: wifi::Shared = Default::default();
         let tray: tray::Shared = Default::default();
         let waker_tray = waker.clone();
+        let plugins = plugins::start(waker.clone());
         if open_wifi {
             wifi::refresh(&wifi, &waker, false);
         }
@@ -163,6 +166,7 @@ impl Bar {
             sound_open,
             sound,
             sound_pressed: false,
+            plugins,
         }
     }
 
@@ -326,6 +330,13 @@ impl App for Bar {
             }
             if !listed("recording") {
                 right.push("recording".into());
+            }
+            // bar modules from the plugin store (put "plugin:<id>" in a list to place one)
+            for (id, _) in &self.plugins.lock().unwrap().mods {
+                let n = format!("plugin:{id}");
+                if !listed(&n) {
+                    right.push(n);
+                }
             }
 
             let left_end = ui
@@ -504,6 +515,19 @@ impl Bar {
                     }
                     if !title.is_empty() {
                         ui.label(egui::RichText::new(title).color(fg));
+                    }
+                }
+            }
+            n if n.starts_with("plugin:") => {
+                let id = &n["plugin:".len()..];
+                let o = self.plugins.lock().unwrap().mods.iter().find(|(i, _)| i == id).map(|(_, o)| o.clone());
+                if let Some(o) = o {
+                    if !o.text.is_empty() {
+                        let tip = if o.tip.is_empty() { o.name.clone() } else { format!("{}\n{}", o.name, o.tip) };
+                        let r = pill(ui, None, &o.text, fg, false).on_hover_text(tip);
+                        if r.clicked() {
+                            plugins::click(&self.plugins, id, &o.click);
+                        }
                     }
                 }
             }

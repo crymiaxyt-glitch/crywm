@@ -2,6 +2,8 @@
 //! command (">>htop" in a terminal). Enter launches, Esc closes, press mod+d again to toggle.
 //! Config: ~/.config/crywm/launcher.toml
 
+mod plugins;
+
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 use cry_common::apps::{AppConfig, LauncherConfig};
@@ -17,6 +19,12 @@ enum Hit {
     App(usize),
     Calc(String),
     Run(String, bool),
+    /// a result from a launcher plugin
+    Plugin(plugins::Item),
+    /// "type em to search emoji": picking it fills in the keyword
+    PluginHint(usize),
+    /// the plugin is still answering
+    PluginWait(String),
 }
 
 struct Launcher {
@@ -28,6 +36,7 @@ struct Launcher {
     icons: IconCache,
     done: bool,
     opened: std::time::Instant,
+    plugins: plugins::Plugins,
 }
 
 fn usage_path() -> PathBuf {
@@ -201,8 +210,24 @@ fn calc(q: &str) -> Option<String> {
 
 impl Launcher {
     fn hits(&self) -> Vec<Hit> {
-        let q = self.query.trim();
+        let q = self.query.trim_start();
         let mut out = vec![];
+        // "em smile" goes to the plugin with keyword "em"
+        if let Some((m, rest)) = self.plugins.route(q) {
+            let g = self.plugins.state.lock().unwrap();
+            if g.asked.as_ref().is_some_and(|(id, a)| *id == m.id && a == rest) {
+                return g.items.iter().take(self.cfg.max_results.max(1)).cloned().map(Hit::Plugin).collect();
+            }
+            return vec![Hit::PluginWait(m.name.clone())];
+        }
+        let q = q.trim();
+        if !q.is_empty() {
+            for (i, m) in self.plugins.list.iter().enumerate() {
+                if fuzzy(&m.name, q).is_some() || fuzzy(&m.description, q).is_some() {
+                    out.push(Hit::PluginHint(i));
+                }
+            }
+        }
         if self.cfg.run_commands {
             if let Some(cmd) = q.strip_prefix(">>") {
                 return vec![Hit::Run(cmd.trim().into(), true)];
@@ -243,6 +268,26 @@ impl Launcher {
 
     fn activate(&mut self, hit: &Hit) {
         match hit {
+            Hit::PluginHint(i) => {
+                if let Some(kw) = self.plugins.list.get(*i).and_then(|m| m.run.as_ref()).map(|r| r.keyword.clone()) {
+                    self.query = format!("{kw} ");
+                    self.sel = 0;
+                }
+                return;
+            }
+            Hit::PluginWait(_) => return,
+            Hit::Plugin(it) => {
+                let a = &it.action;
+                if let Some(t) = a.strip_prefix("copy:") {
+                    if cry_common::which("wl-copy") && !t.is_empty() {
+                        let _ = std::process::Command::new("wl-copy").arg("--").arg(t).spawn();
+                    }
+                } else if let Some(u) = a.strip_prefix("open:") {
+                    let _ = std::process::Command::new("xdg-open").arg(u).spawn();
+                } else if let Some(c) = a.strip_prefix("run:") {
+                    desktop::spawn(c);
+                }
+            }
             Hit::App(i) => {
                 let e = self.entries[*i].clone();
                 e.launch();
@@ -292,6 +337,11 @@ impl App for Launcher {
         let appear = (self.opened.elapsed().as_secs_f32() / 0.14).min(1.0);
         if self.cfg.dim_background {
             ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha((110.0 * appear) as u8));
+        }
+        if let Some((m, rest)) = self.plugins.route(self.query.trim_start()) {
+            let ctx = ui.ctx().clone();
+            let (m, rest) = (m.clone(), rest.to_string());
+            self.plugins.ask(&m, &rest, move || ctx.request_repaint());
         }
         let hits = self.hits();
         if self.sel >= hits.len() {
@@ -386,6 +436,21 @@ impl App for Launcher {
                     icons::draw(ui.painter(), ir.shrink(6.0), Icon::Grid, t.accent);
                     (cmd.clone(), if *term { "run in terminal".into() } else { "run command".into() })
                 }
+                Hit::Plugin(it) => {
+                    let first: String = it.title.chars().take(2).collect();
+                    ui.painter().text(ir.center(), Align2::CENTER_CENTER, first, FontId::proportional(20.0), t.accent);
+                    (it.title.clone(), it.sub.clone())
+                }
+                Hit::PluginHint(i) => {
+                    icons::draw(ui.painter(), ir.shrink(6.0), Icon::Grid, t.accent);
+                    let m = &self.plugins.list[*i];
+                    let kw = m.run.as_ref().map(|r| r.keyword.clone()).unwrap_or_default();
+                    (m.name.clone(), format!("type \"{kw} \" then what you want  ·  {}", m.description))
+                }
+                Hit::PluginWait(name) => {
+                    icons::draw(ui.painter(), ir.shrink(6.0), Icon::Grid, t.dim);
+                    (format!("asking {name}…"), String::new())
+                }
             };
             ui.painter().text(pos2(r.min.x + 60.0, r.center().y - 9.0), Align2::LEFT_CENTER, title, FontId::proportional(fs), t.fg);
             let sub: String = if sub.chars().count() > 70 { sub.chars().take(68).collect::<String>() + "…" } else { sub };
@@ -445,6 +510,7 @@ fn main() {
             icons: IconCache::default(),
             done: false,
             opened: std::time::Instant::now(),
+            plugins: plugins::Plugins::load(),
         };
         // most-used first when the query is empty
         let u = l.usage.clone();

@@ -1,0 +1,8 @@
+name = "Auto grid"
+author = "crymiaxyt-glitch"
+description = "switches a workspace to grid at 5 or more windows and back to tile when it empties out"
+kind = "script"
+version = "1"
+
+[run]
+exec = "auto-grid.py"

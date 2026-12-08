@@ -1,0 +1,9 @@
+name = "Emoji"
+author = "crymiaxyt-glitch"
+description = "search emoji and copy them"
+kind = "launcher"
+version = "1"
+
+[run]
+exec = "emoji.py"
+keyword = "em"

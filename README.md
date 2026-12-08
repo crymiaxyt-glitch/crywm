@@ -101,9 +101,9 @@ the config lives in `~/.config/crywm/config` if you like editing files
 
 ## plugin store
 
-themes wallpapers and look presets made by other people
+themes wallpapers presets bar modules scripts and launcher add ons made by other people
 open it in settings under plugin store
-plugins are only colours images and settings never programs so installing one cant run anything
+the ones that run code are marked and ask before installing so you can read them first
 
 want to add yours read [store/CONTRIBUTING.md](store/CONTRIBUTING.md)
 

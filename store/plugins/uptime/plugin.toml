@@ -1,0 +1,9 @@
+name = "Uptime"
+author = "crymiaxyt-glitch"
+description = "how long your computer has been on"
+kind = "bar-module"
+version = "1"
+
+[run]
+exec = "uptime.sh"
+interval = 60
