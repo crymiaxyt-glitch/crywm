@@ -399,6 +399,7 @@ pub const COMPONENTS: &[(&str, &str, &str)] = &[
     ("launcher", "Launcher", "search apps, run, calculate"),
     ("power", "Power menu", "lock, log out, reboot, shut down"),
     ("hint", "Setup hints", "offers to configure new apps"),
+    ("quotes", "Desktop quotes", "a quote on each monitor's wallpaper"),
 ];
 
 /// Is there a config file for this component? (hint has none, it's always "configured")

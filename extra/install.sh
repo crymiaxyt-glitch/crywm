@@ -8,7 +8,7 @@ PREFIX=${1:-$HOME/.local}
 if [ ! -x target/release/crywm ] || [ -n "$REBUILD" ]; then
     cargo build --release
 fi
-BINS="crywm crywm-setup cry-bar cry-dock cry-notify cry-osd cry-launcher cry-power cry-hint cry-cursor cry-lock cry-shot tearminal sob puddle bleary sniffle"
+BINS="crywm crywm-setup cry-bar cry-dock cry-notify cry-osd cry-launcher cry-power cry-hint cry-cursor cry-lock cry-shot cry-quotes tearminal sob puddle bleary sniffle"
 [ -x target/release/weep ] && BINS="$BINS weep"
 install -d "$PREFIX/bin"
 for b in $BINS; do

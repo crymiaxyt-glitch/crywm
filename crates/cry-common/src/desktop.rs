@@ -144,6 +144,7 @@ pub fn apply_preset(cfg: &mut Config, id: &str) {
             c.launcher = true;
             c.power = true;
             c.hint = false;
+            c.quotes = false;
             if cfg.general.terminal == "tearminal" {
                 cfg.general.terminal = first_other_terminal();
             }
@@ -152,6 +153,7 @@ pub fn apply_preset(cfg: &mut Config, id: &str) {
             c.bar = false;
             c.dock = false;
             c.hint = false;
+            c.quotes = false;
             c.notify = true;
             c.osd = true;
             c.power = true;

@@ -42,6 +42,7 @@ or turn the extras off and just use the window manager with your own stuff
 | cry-lock | the lock screen |
 | cry-shot | screenshots colour picker and screen recording on print |
 | cry-cursor | cursor themes |
+| cry-quotes | a quote on each monitor in the opposite colour of your wallpaper |
 | puddle | file manager |
 | bleary | image viewer |
 | tearminal | terminal |

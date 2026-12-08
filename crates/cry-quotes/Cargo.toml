@@ -1,0 +1,11 @@
+[package]
+name = "cry-quotes"
+description = "a quote on every monitor's wallpaper, coloured against what's behind it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true
+image.workspace = true

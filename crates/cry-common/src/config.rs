@@ -163,17 +163,19 @@ pub struct Components {
     pub power: bool,
     /// the banner that offers to set up apps you haven't configured yet
     pub hint: bool,
+    /// a quote on each monitor's wallpaper
+    pub quotes: bool,
 }
 
 impl Default for Components {
     fn default() -> Self {
-        Components { bar: true, dock: true, notify: true, osd: true, launcher: true, power: true, hint: true }
+        Components { bar: true, dock: true, notify: true, osd: true, launcher: true, power: true, hint: true, quotes: true }
     }
 }
 
 impl Components {
     /// (name, enabled) for every component
-    pub fn list(&self) -> [(&'static str, bool); 7] {
+    pub fn list(&self) -> [(&'static str, bool); 8] {
         [
             ("bar", self.bar),
             ("dock", self.dock),
@@ -182,6 +184,7 @@ impl Components {
             ("launcher", self.launcher),
             ("power", self.power),
             ("hint", self.hint),
+            ("quotes", self.quotes),
         ]
     }
     pub fn get_mut(&mut self, name: &str) -> Option<&mut bool> {
@@ -193,6 +196,7 @@ impl Components {
             "launcher" => &mut self.launcher,
             "power" => &mut self.power,
             "hint" => &mut self.hint,
+            "quotes" => &mut self.quotes,
             _ => return None,
         })
     }

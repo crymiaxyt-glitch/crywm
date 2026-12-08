@@ -12,7 +12,7 @@ use std::{
 use cry_common::config::Config;
 
 /// Long-running components. (launcher / power are started on demand.)
-const DAEMONS: &[&str] = &["bar", "dock", "notify", "osd"];
+const DAEMONS: &[&str] = &["bar", "dock", "notify", "osd", "quotes"];
 
 struct Proc {
     child: Child,

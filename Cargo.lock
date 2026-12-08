@@ -1126,6 +1126,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cry-quotes"
+version = "0.2.0"
+dependencies = [
+ "cry-common",
+ "cry-shell",
+ "image",
+]
+
+[[package]]
 name = "cry-shell"
 version = "0.2.0"
 dependencies = [
