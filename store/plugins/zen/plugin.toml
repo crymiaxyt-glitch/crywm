@@ -1,0 +1,13 @@
+id = "zen"
+name = "Zen"
+author = "crymiaxyt-glitch"
+description = "no gaps no shadows no glow just windows"
+kind = "preset"
+version = "1"
+
+[look]
+gaps = 0
+border = 1
+radius = 0
+shadows = false
+glow = false

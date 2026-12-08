@@ -1,0 +1,70 @@
+{
+ "plugins": [
+  {
+   "id": "bubbly",
+   "name": "Bubbly",
+   "author": "crymiaxyt-glitch",
+   "description": "big gaps round corners soft shadows",
+   "kind": "preset",
+   "version": "1",
+   "files": []
+  },
+  {
+   "id": "matcha",
+   "name": "Matcha",
+   "author": "crymiaxyt-glitch",
+   "description": "calm green tea and cream",
+   "kind": "theme",
+   "version": "1",
+   "files": [],
+   "theme": {
+    "active": "#9fd48f",
+    "inactive": "#33402e",
+    "bg": "#1b2119",
+    "bg2": "#0e120d",
+    "accent2": "#e8d9a8"
+   }
+  },
+  {
+   "id": "midnight-rain",
+   "name": "Midnight Rain",
+   "author": "crymiaxyt-glitch",
+   "description": "cold blue like a rainy window at 3am",
+   "kind": "theme",
+   "version": "1",
+   "files": [],
+   "theme": {
+    "active": "#6ea8fe",
+    "inactive": "#26304a",
+    "bg": "#131826",
+    "bg2": "#0a0d16",
+    "accent2": "#9d7cff"
+   }
+  },
+  {
+   "id": "peach",
+   "name": "Peach",
+   "author": "crymiaxyt-glitch",
+   "description": "soft peach and rose on warm brown",
+   "kind": "theme",
+   "version": "1",
+   "files": [],
+   "theme": {
+    "active": "#ffb38a",
+    "inactive": "#3a2f2a",
+    "bg": "#211a17",
+    "bg2": "#120e0c",
+    "accent2": "#ff7a90"
+   }
+  },
+  {
+   "id": "zen",
+   "name": "Zen",
+   "author": "crymiaxyt-glitch",
+   "description": "no gaps no shadows no glow just windows",
+   "kind": "preset",
+   "version": "1",
+   "files": []
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+id = "midnight-rain"
+name = "Midnight Rain"
+author = "crymiaxyt-glitch"
+description = "cold blue like a rainy window at 3am"
+kind = "theme"
+version = "1"
+
+[theme]
+active = "#6ea8fe"
+inactive = "#26304a"
+bg = "#131826"
+bg2 = "#0a0d16"
+accent2 = "#9d7cff"

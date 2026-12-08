@@ -7,6 +7,7 @@
 mod desk;
 mod display;
 mod extras;
+mod store;
 mod settings;
 
 use cry_common::{config, walls as wallpaper};
@@ -94,6 +95,7 @@ struct Setup {
     preset_msg: String,
     /// result of "Check for updates" (filled by a background thread)
     update_msg: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    store: store::Shared,
 }
 
 impl Setup {
@@ -125,6 +127,7 @@ impl Setup {
             installed: None,
             preset_msg: String::new(),
             update_msg: Default::default(),
+            store: Default::default(),
             icon,
             terminals,
             launchers,
@@ -644,6 +647,22 @@ impl Setup {
                     if !l.active_gradient.is_empty() {
                         l.active_gradient = t.accent2.into();
                     }
+                }
+            }
+            // themes from the plugin store
+            for m in cry_common::store::installed().into_iter().filter(|m| m.kind == "theme") {
+                let Some(t) = m.theme.clone() else { continue };
+                let sel = self.cfg.look.theme == m.id;
+                if card(ui, sel, accent, Vec2::new(200.0, 92.0), |p, r| {
+                    p.text(r.left_top(), Align2::LEFT_TOP, &m.name, FontId::proportional(16.0), Color32::WHITE);
+                    p.text(r.left_top() + Vec2::new(0.0, 22.0), Align2::LEFT_TOP, "from the store", FontId::proportional(11.5), Color32::from_gray(130));
+                    let y = r.max.y - 22.0;
+                    for (i, c) in [&t.active, &t.accent2, &t.inactive, &t.bg, &t.bg2].iter().enumerate() {
+                        let rc = Rect::from_min_size(Pos2::new(r.min.x + i as f32 * 32.0, y), Vec2::new(26.0, 22.0));
+                        p.rect_filled(rc, 6, hex(c));
+                    }
+                }) {
+                    let _ = cry_common::store::apply(&mut self.cfg, &m);
                 }
             }
         });

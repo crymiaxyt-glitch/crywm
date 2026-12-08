@@ -1,0 +1,362 @@
+//! The crywm plugin store. Plugins live in a GitHub repo (`store/` of crywm):
+//! anyone can submit one with a pull request, and nothing is listed until it's
+//! merged. A plugin is content only (a theme, wallpapers or a look preset):
+//! nothing in the store runs code.
+//!
+//! Layout on the server:  index.json, plugins/<id>/plugin.toml, plugins/<id>/<files>
+//! Installed:             ~/.local/share/crywm/plugins/<id>/  (wallpapers go to the
+//!                        wallpaper folder under plugin-<id>/ so the cycler finds them)
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+pub const DEFAULT_URL: &str = "https://raw.githubusercontent.com/crymiaxyt-glitch/crywm/main/store";
+pub const SUBMIT_URL: &str = "https://github.com/crymiaxyt-glitch/crywm/blob/main/store/CONTRIBUTING.md";
+/// per file; wallpapers are the big ones
+const MAX_FILE: u64 = 12 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Entry {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub description: String,
+    /// "theme", "wallpapers" or "preset"
+    pub kind: String,
+    #[serde(default)]
+    pub version: String,
+    /// files besides plugin.toml, relative to the plugin folder
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// theme colours, so the store can preview them before installing
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeColors>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ThemeColors {
+    pub active: String,
+    pub inactive: String,
+    pub bg: String,
+    pub bg2: String,
+    pub accent2: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Index {
+    pub plugins: Vec<Entry>,
+}
+
+/// plugin.toml
+#[derive(Debug, Clone, Deserialize)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub description: String,
+    pub kind: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub theme: Option<ThemeColors>,
+    /// preset: settings for the `[look]` section (gaps, borders, corners...)
+    #[serde(default)]
+    pub look: Option<toml::Table>,
+}
+
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 48 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !id.starts_with('-')
+}
+
+/// a plain file name with a known extension: no folders, no "..", nothing hidden
+pub fn valid_file(f: &str) -> bool {
+    let ext = f.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    !f.is_empty()
+        && f.len() <= 96
+        && !f.starts_with('.')
+        && f.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "md")
+}
+
+pub fn valid_color(c: &str) -> bool {
+    c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+pub fn check_entry(e: &Entry) -> Result<(), String> {
+    if !valid_id(&e.id) {
+        return Err(format!("bad id {:?} (lowercase letters, digits and -)", e.id));
+    }
+    if !matches!(e.kind.as_str(), "theme" | "wallpapers" | "preset") {
+        return Err(format!("{}: unknown kind {:?}", e.id, e.kind));
+    }
+    if let Some(f) = e.files.iter().find(|f| !valid_file(f)) {
+        return Err(format!("{}: file {f:?} isn't allowed", e.id));
+    }
+    if let Some(t) = &e.theme {
+        for c in [&t.active, &t.inactive, &t.bg, &t.bg2, &t.accent2] {
+            if !valid_color(c) {
+                return Err(format!("{}: colour {c:?} isn't #rrggbb", e.id));
+            }
+        }
+    }
+    if e.kind == "theme" && e.theme.is_none() {
+        return Err(format!("{}: a theme needs a [theme] table", e.id));
+    }
+    Ok(())
+}
+
+fn data_dir() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
+        .join("crywm")
+}
+
+pub fn plugins_dir() -> PathBuf {
+    data_dir().join("plugins")
+}
+
+fn walls_dir(id: &str) -> PathBuf {
+    crate::walls::wall_dir().join(format!("plugin-{id}"))
+}
+
+fn base(url: &str) -> String {
+    let u = if url.is_empty() { DEFAULT_URL } else { url };
+    u.trim_end_matches('/').to_string()
+}
+
+fn get(url: &str) -> Result<Vec<u8>, String> {
+    // a local folder works too (testing, or your own store)
+    if let Some(p) = url.strip_prefix("file://") {
+        return std::fs::read(p).map_err(|e| format!("{p}: {e}"));
+    }
+    let out = Command::new("curl")
+        .args(["-fsSL", "--max-time", "60", "--max-filesize", &MAX_FILE.to_string(), url])
+        .output()
+        .map_err(|e| format!("curl: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() { format!("couldn't download {url}") } else { err });
+    }
+    Ok(out.stdout)
+}
+
+/// Everything in the store. Entries that break the rules are dropped.
+pub fn fetch(url: &str) -> Result<Vec<Entry>, String> {
+    let bytes = get(&format!("{}/index.json", base(url)))?;
+    let idx: Index = serde_json::from_slice(&bytes).map_err(|e| format!("the store's index is broken: {e}"))?;
+    Ok(idx.plugins.into_iter().filter(|e| check_entry(e).is_ok()).collect())
+}
+
+/// Download a plugin. A preset or theme is applied separately (see `apply`).
+pub fn install(url: &str, e: &Entry) -> Result<(), String> {
+    check_entry(e)?;
+    let src = format!("{}/plugins/{}", base(url), e.id);
+    let manifest = get(&format!("{src}/plugin.toml"))?;
+    let m: Manifest = toml::from_str(&String::from_utf8_lossy(&manifest)).map_err(|err| format!("{}: plugin.toml: {err}", e.id))?;
+    if m.id != e.id || m.kind != e.kind {
+        return Err(format!("{}: plugin.toml doesn't match the index", e.id));
+    }
+    let dir = plugins_dir().join(&e.id);
+    let tmp = plugins_dir().join(format!(".{}.part", e.id));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|err| err.to_string())?;
+    let fail = |err: String| {
+        let _ = std::fs::remove_dir_all(&tmp);
+        err
+    };
+    std::fs::write(tmp.join("plugin.toml"), &manifest).map_err(|err| fail(err.to_string()))?;
+    for f in &e.files {
+        let bytes = get(&format!("{src}/{f}")).map_err(&fail)?;
+        std::fs::write(tmp.join(f), bytes).map_err(|err| fail(err.to_string()))?;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::rename(&tmp, &dir).map_err(|err| fail(err.to_string()))?;
+    if e.kind == "wallpapers" {
+        let w = walls_dir(&e.id);
+        std::fs::create_dir_all(&w).map_err(|err| err.to_string())?;
+        for f in e.files.iter().filter(|f| !f.ends_with(".md")) {
+            std::fs::copy(dir.join(f), w.join(f)).map_err(|err| err.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn remove(id: &str) -> Result<(), String> {
+    if !valid_id(id) {
+        return Err("bad id".into());
+    }
+    let _ = std::fs::remove_dir_all(walls_dir(id));
+    std::fs::remove_dir_all(plugins_dir().join(id)).map_err(|e| e.to_string())
+}
+
+pub fn read_manifest(dir: &Path) -> Option<Manifest> {
+    let m: Manifest = toml::from_str(&std::fs::read_to_string(dir.join("plugin.toml")).ok()?).ok()?;
+    (valid_id(&m.id) && dir.file_name().is_some_and(|n| n == m.id.as_str())).then_some(m)
+}
+
+/// Installed plugins, by name.
+pub fn installed() -> Vec<Manifest> {
+    let mut v: Vec<Manifest> = std::fs::read_dir(plugins_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|d| read_manifest(&d.path()))
+        .collect();
+    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    v
+}
+
+pub fn is_installed(id: &str) -> bool {
+    valid_id(id) && plugins_dir().join(id).join("plugin.toml").is_file()
+}
+
+/// Use an installed theme or preset now (changes the crywm config).
+/// Returns what changed, for a message.
+pub fn apply(cfg: &mut crate::config::Config, m: &Manifest) -> Result<String, String> {
+    match m.kind.as_str() {
+        "theme" => {
+            let t = m.theme.as_ref().ok_or("no colours")?;
+            let l = &mut cfg.look;
+            l.theme = m.id.clone();
+            l.active = t.active.clone();
+            l.inactive = t.inactive.clone();
+            l.background = t.bg.clone();
+            l.background2 = t.bg2.clone();
+            if !l.active_gradient.is_empty() {
+                l.active_gradient = t.accent2.clone();
+            }
+            Ok(format!("theme {}", m.name))
+        }
+        "preset" => {
+            let patch = m.look.as_ref().ok_or("this preset changes nothing")?;
+            let mut look = toml::Value::try_from(&cfg.look).map_err(|e| e.to_string())?;
+            let table = look.as_table_mut().ok_or("look")?;
+            let mut n = 0;
+            for (k, v) in patch {
+                // only settings that exist, with the same type; never file paths
+                if k == "wallpaper" || k == "theme" {
+                    continue;
+                }
+                if let Some(old) = table.get(k) {
+                    if old.type_str() == v.type_str() {
+                        table.insert(k.clone(), v.clone());
+                        n += 1;
+                    }
+                }
+            }
+            cfg.look = look.try_into().map_err(|e: toml::de::Error| e.to_string())?;
+            Ok(format!("{} ({n} settings)", m.name))
+        }
+        _ => Ok(format!("{}: wallpapers are in your wallpaper folder; mod+w cycles them", m.name)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules() {
+        assert!(valid_id("rainy-night2"));
+        assert!(!valid_id("../x") && !valid_id("Big") && !valid_id("") && !valid_id("-a"));
+        assert!(valid_file("dunes_01.jpg") && valid_file("README.md"));
+        assert!(!valid_file("../a.png") && !valid_file("a/b.png") && !valid_file(".x.png") && !valid_file("run.sh") && !valid_file("a.toml"));
+        assert!(valid_color("#a1b2c3") && !valid_color("red") && !valid_color("#12345"));
+    }
+
+    #[test]
+    fn preset_only_touches_known_look_keys() {
+        let mut cfg = crate::config::Config::default();
+        let before_binds = cfg.binds.clone();
+        let m: Manifest = toml::from_str(
+            r##"
+            id = "zen"
+            name = "Zen"
+            kind = "preset"
+            [look]
+            gaps = 0
+            border = 1
+            wallpaper = "/etc/passwd"
+            no_such_key = 5
+            "##,
+        )
+        .unwrap();
+        let wall = cfg.look.wallpaper.clone();
+        let msg = apply(&mut cfg, &m).unwrap();
+        assert!(msg.contains("2 settings"), "{msg}");
+        assert_eq!((cfg.look.gaps, cfg.look.border), (0, 1));
+        assert_eq!(cfg.look.wallpaper, wall);
+        assert_eq!(cfg.binds, before_binds);
+    }
+
+    /// install + remove from a local store (file://), into a throwaway data dir
+    #[test]
+    fn install_and_remove() {
+        let tmp = std::env::temp_dir().join(format!("crystore-test-{}", std::process::id()));
+        let srv = tmp.join("srv");
+        let pd = srv.join("plugins/dunes");
+        std::fs::create_dir_all(&pd).unwrap();
+        std::fs::write(pd.join("plugin.toml"), "id = \"dunes\"\nname = \"Dunes\"\nkind = \"wallpapers\"\n").unwrap();
+        std::fs::write(pd.join("dunes.png"), b"not really a png").unwrap();
+        let e = Entry {
+            id: "dunes".into(),
+            name: "Dunes".into(),
+            author: String::new(),
+            description: String::new(),
+            kind: "wallpapers".into(),
+            version: String::new(),
+            files: vec!["dunes.png".into()],
+            theme: None,
+        };
+        std::fs::write(srv.join("index.json"), serde_json::to_string(&serde_json::json!({ "plugins": [e] })).unwrap()).unwrap();
+        std::env::set_var("XDG_DATA_HOME", tmp.join("data"));
+        let url = format!("file://{}", srv.display());
+        let list = fetch(&url).unwrap();
+        assert_eq!(list, vec![e.clone()]);
+        install(&url, &e).unwrap();
+        assert!(is_installed("dunes"));
+        assert!(crate::walls::wall_dir().join("plugin-dunes/dunes.png").is_file());
+        assert_eq!(installed().len(), 1);
+        // a manifest that lies about its id is refused
+        let mut bad = e.clone();
+        bad.id = "other".into();
+        std::fs::create_dir_all(srv.join("plugins/other")).unwrap();
+        std::fs::copy(pd.join("plugin.toml"), srv.join("plugins/other/plugin.toml")).unwrap();
+        assert!(install(&url, &bad).is_err());
+        assert!(!is_installed("other"));
+        remove("dunes").unwrap();
+        assert!(!is_installed("dunes") && !crate::walls::wall_dir().join("plugin-dunes").exists());
+        std::env::remove_var("XDG_DATA_HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn theme_applies_colours() {
+        let mut cfg = crate::config::Config::default();
+        let m: Manifest = toml::from_str(
+            r##"
+            id = "peach"
+            name = "Peach"
+            kind = "theme"
+            [theme]
+            active = "#ffb38a"
+            inactive = "#3a2f2a"
+            bg = "#211a17"
+            bg2 = "#120e0c"
+            accent2 = "#ff7a90"
+            "##,
+        )
+        .unwrap();
+        apply(&mut cfg, &m).unwrap();
+        assert_eq!(cfg.look.active, "#ffb38a");
+        assert_eq!(cfg.look.theme, "peach");
+    }
+}

@@ -1,0 +1,13 @@
+id = "matcha"
+name = "Matcha"
+author = "crymiaxyt-glitch"
+description = "calm green tea and cream"
+kind = "theme"
+version = "1"
+
+[theme]
+active = "#9fd48f"
+inactive = "#33402e"
+bg = "#1b2119"
+bg2 = "#0e120d"
+accent2 = "#e8d9a8"

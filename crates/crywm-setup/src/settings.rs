@@ -15,6 +15,7 @@ pub enum Ico {
     Keyboard,
     Keycap,
     Apps,
+    Bag,
 }
 
 pub struct Cat {
@@ -52,6 +53,7 @@ pub const CATS: &[Cat] = &[
     Cat { id: "input", title: "Keyboard & mouse", desc: "Layout, repeat, touchpad, pointer", icon: Ico::Keyboard, tabs: &[("input", "Keyboard & mouse")] },
     Cat { id: "shortcuts", title: "Shortcuts", desc: "Modifier key and every keybind", icon: Ico::Keycap, tabs: &[("shortcuts", "Shortcuts")] },
     Cat { id: "apps", title: "Apps", desc: "Default apps, autostart, window rules", icon: Ico::Apps, tabs: &[("apps", "Apps"), ("defaults", "Default apps")] },
+    Cat { id: "store", title: "Plugin store", desc: "Themes, wallpapers, presets", icon: Ico::Bag, tabs: &[("store", "Plugin store")] },
 ];
 
 /// extra words people might search for, per tab
@@ -62,6 +64,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("notify", "notifications popup do not disturb dnd mako"),
     ("osd", "volume brightness sound audio media keys"),
     ("power", "shutdown restart reboot sleep suspend hibernate lock log out logout"),
+    ("store", "plugin plugins store themes wallpapers presets download install submit community"),
     ("about", "version info config folder log ipc wizard reload help cheat sheet update updates github"),
     ("colors", "theme accent border gradient color dark"),
     ("wallpaper", "background image picture download"),
@@ -145,6 +148,17 @@ pub fn draw_icon(p: &Painter, r: Rect, ico: Ico, c: Color32) {
             for (x, y) in [(3.0, 3.0), (13.0, 3.0), (3.0, 13.0), (13.0, 13.0)] {
                 p.rect_stroke(rr(x, y, 8.0, 8.0), 2.2 * u, s, StrokeKind::Middle);
             }
+        }
+        Ico::Bag => {
+            p.rect_stroke(rr(3.5, 8.0, 17.0, 13.0), 2.5 * u, s, StrokeKind::Middle);
+            // handle
+            let pts: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+                    at(12.0 + 4.5 * a.cos(), 8.0 + 4.5 * a.sin())
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, s));
         }
     }
 }
@@ -354,6 +368,7 @@ impl Setup {
             "osd" => self.page_osd(ui, accent),
             "power" => self.page_power(ui, accent),
             "about" => self.page_about(ui, accent),
+            "store" => self.page_store(ui, accent),
             "colors" => self.page_colors(ui, accent, accent2),
             "wallpaper" => self.page_wallpaper(ui, accent),
             "effects" => self.page_effects(ui),

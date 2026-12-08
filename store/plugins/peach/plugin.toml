@@ -1,0 +1,13 @@
+id = "peach"
+name = "Peach"
+author = "crymiaxyt-glitch"
+description = "soft peach and rose on warm brown"
+kind = "theme"
+version = "1"
+
+[theme]
+active = "#ffb38a"
+inactive = "#3a2f2a"
+bg = "#211a17"
+bg2 = "#120e0c"
+accent2 = "#ff7a90"

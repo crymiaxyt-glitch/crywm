@@ -32,3 +32,12 @@ then pick crywm at login or just run `crywm` from a tty
 ## settings
 
 run `crywm-setup` or open settings from the launcher
+
+## plugin store
+
+themes wallpapers and presets from anyone in settings under plugin store
+want to add yours read [store/CONTRIBUTING.md](store/CONTRIBUTING.md)
+
+## updates
+
+crywm tells you when github has a newer version just hit update now or run `crywm --update`

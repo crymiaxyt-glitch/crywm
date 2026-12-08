@@ -1,0 +1,12 @@
+id = "bubbly"
+name = "Bubbly"
+author = "crymiaxyt-glitch"
+description = "big gaps round corners soft shadows"
+kind = "preset"
+version = "1"
+
+[look]
+gaps = 16
+radius = 18
+shadows = true
+glow = true

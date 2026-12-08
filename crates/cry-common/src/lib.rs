@@ -6,6 +6,7 @@ pub mod cursors;
 pub mod desktop;
 pub mod fonts;
 pub mod ipc;
+pub mod store;
 pub mod sys;
 pub mod trash;
 pub mod update;
