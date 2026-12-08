@@ -1,0 +1,12 @@
+[package]
+name = "cry-bar"
+description = "crywm's panel: workspaces, title, clock, system stats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+zbus = "5"

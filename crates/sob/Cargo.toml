@@ -1,0 +1,12 @@
+[package]
+name = "sob"
+description = "sob — the crywm shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+reedline = "0.53"
+libc = "0.2"
+glob = "0.3"
+nu-ansi-term = "0.50"

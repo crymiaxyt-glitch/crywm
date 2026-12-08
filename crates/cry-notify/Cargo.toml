@@ -1,0 +1,12 @@
+[package]
+name = "cry-notify"
+description = "crywm's notification daemon (org.freedesktop.Notifications)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true
+zbus = "5"
+image.workspace = true

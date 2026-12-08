@@ -1,0 +1,11 @@
+[package]
+name = "cry-common"
+description = "shared config, theme and IPC types for crywm and the cry-* apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

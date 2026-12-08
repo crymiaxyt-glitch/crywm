@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<g transform="translate(128 127) scale(1.2) translate(-128 -127)">
+  <!-- the crywm tear, with a prompt cut out of it -->
+  <path fill="#ffffff" fill-rule="evenodd" d="M128 28 C 150 62 196 112 196 158 A 68 68 0 0 1 60 158 C 60 112 106 62 128 28 Z
+    M88 132 L 108 132 L 132 156 L 108 180 L 88 180 L 112 156 Z
+    M134 176 L 170 176 L 170 192 L 134 192 Z"/>
+</g>
+</svg>

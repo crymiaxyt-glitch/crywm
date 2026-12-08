@@ -1,0 +1,19 @@
+[package]
+name = "cry-shell"
+description = "egui on wlr-layer-shell surfaces, for the cry-* apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+egui.workspace = true
+egui_glow = "0.38"
+glow = "0.17"
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-egl = "0.32"
+khronos-egl = { version = "6", features = ["dynamic"] }
+image.workspace = true
+resvg = { version = "0.45", default-features = false }

@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+cry-common = { path = "crates/cry-common" }
+cry-shell = { path = "crates/cry-shell" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+xcursor = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "rayon"] }
+egui = { version = "0.38", features = ["default_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

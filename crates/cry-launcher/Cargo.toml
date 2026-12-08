@@ -1,0 +1,10 @@
+[package]
+name = "cry-launcher"
+description = "app launcher for crywm: search, run, calculate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true

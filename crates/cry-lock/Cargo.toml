@@ -1,0 +1,13 @@
+[package]
+name = "cry-lock"
+description = "crywm lock screen (ext-session-lock + PAM)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true
+image.workspace = true
+libc = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

@@ -1,0 +1,13 @@
+[package]
+name = "bleary"
+description = "image viewer for crywm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true
+eframe.workspace = true
+image = { workspace = true, features = ["gif", "bmp", "ico"] }
+resvg = { version = "0.45", default-features = false }

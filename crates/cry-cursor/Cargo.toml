@@ -1,0 +1,9 @@
+[package]
+name = "cry-cursor"
+description = "cursor theme manager for crywm: download, preview, apply"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true

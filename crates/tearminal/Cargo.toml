@@ -1,0 +1,17 @@
+[package]
+name = "tearminal"
+description = "crywm's terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+toml.workspace = true
+alacritty_terminal = "0.26"
+image.workspace = true
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "wayland", "x11"] }
+raw-window-handle = "0.6"

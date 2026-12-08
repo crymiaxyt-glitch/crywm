@@ -1,0 +1,10 @@
+[package]
+name = "cry-hint"
+description = "banner offering to configure cry apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true

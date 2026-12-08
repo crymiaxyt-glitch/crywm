@@ -1,0 +1,10 @@
+[package]
+name = "cry-dock"
+description = "crywm's dock: pinned and running apps with hover magnification"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true

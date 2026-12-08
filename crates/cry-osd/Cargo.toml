@@ -1,0 +1,10 @@
+[package]
+name = "cry-osd"
+description = "volume / brightness on-screen display for crywm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true

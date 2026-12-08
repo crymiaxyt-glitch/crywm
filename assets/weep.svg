@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<g transform="translate(128 127) scale(1.2) translate(-128 -127)">
+  <defs><clipPath id="t"><path d="M128 28 C 150 62 196 112 196 158 A 68 68 0 0 1 60 158 C 60 112 106 62 128 28 Z"/></clipPath>
+  <mask id="m"><rect width="256" height="256" fill="#fff"/>
+    <g fill="none" stroke="#000" stroke-width="8" clip-path="url(#t)">
+      <path d="M128 28 C 112 70 98 112 98 158 C 98 196 112 222 128 226"/>
+      <path d="M128 28 C 144 70 158 112 158 158 C 158 196 144 222 128 226"/>
+      <line x1="128" y1="20" x2="128" y2="232"/>
+      <path d="M60 158 Q128 172 196 158"/>
+      <path d="M78 112 Q128 124 178 112"/>
+      <path d="M70 196 Q128 208 186 196"/>
+    </g></mask></defs>
+  <path d="M128 28 C 150 62 196 112 196 158 A 68 68 0 0 1 60 158 C 60 112 106 62 128 28 Z" fill="#fff" mask="url(#m)"/>
+</g>
+</svg>

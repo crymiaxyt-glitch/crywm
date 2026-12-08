@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<g transform="translate(128 127) scale(1.2) translate(-128 -127)">
+  <defs>
+    <clipPath id="tear">
+      <path d="M128 28 C 150 62 196 112 196 158 A 68 68 0 0 1 60 158 C 60 112 106 62 128 28 Z"/>
+    </clipPath>
+  </defs>
+  <!-- the tear, tiled: one master + two stacked windows, separated by gaps -->
+  <g clip-path="url(#tear)" fill="#ffffff">
+    <rect x="40" y="20" width="80" height="230" rx="6"/>
+    <rect x="132" y="20" width="84" height="122" rx="6"/>
+    <rect x="132" y="154" width="84" height="96" rx="6"/>
+  </g>
+</g>
+</svg>

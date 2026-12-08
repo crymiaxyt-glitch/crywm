@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=crywm
+Comment=A fast, beautiful tiling Wayland compositor
+Exec=crywm
+Type=Application
+DesktopNames=crywm
+Icon=crywm

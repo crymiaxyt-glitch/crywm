@@ -1,0 +1,16 @@
+[package]
+name = "weep"
+description = "the crywm web browser (Chromium engine via CEF)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cry-common.workspace = true
+cry-shell.workspace = true
+eframe.workspace = true
+egui.workspace = true
+image = { workspace = true, features = ["ico", "bmp", "gif"] }
+serde.workspace = true
+serde_json.workspace = true
+cef = { version = "158.1", default-features = false, features = ["sandbox"] }

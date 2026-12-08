@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=weep
+GenericName=Web Browser
+Comment=The crywm web browser — private, quiet, fast
+Exec=weep %U
+Icon=weep
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=weep
+Keywords=web;browser;internet;chromium;

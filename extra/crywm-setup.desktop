@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=crywm Settings
+Comment=Set up crywm, its bar, dock, notifications and cursor
+Exec=crywm-setup
+Icon=crywm
+Type=Application
+Categories=Settings;DesktopSettings;
+Keywords=crywm;wm;settings;bar;dock;cursor;theme;wallpaper;

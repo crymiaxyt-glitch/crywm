@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=puddle
+GenericName=File Manager
+Comment=Browse and organise your files
+Exec=puddle %U
+Icon=puddle
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
